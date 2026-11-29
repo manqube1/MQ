@@ -95,6 +95,37 @@ export const storage = getStorage(app);
 const TELEGRAM_BOT_TOKEN = "8692296744:AAEsSO0K5x0yv_gnjljcAYvNCaIauNvCSac";
 const TELEGRAM_CHAT_ID = "5603316430";
 
+// सभी उपलब्ध प्रोडक्ट्स की मास्टर लिस्ट (Admin द्वारा Staff को असाइन करने के लिए)
+const ALL_ASSIGNABLE_PRODUCTS = [
+  "Split / Window AC",
+  "Inverter AC",
+  "Cassette AC",
+  "Ductable AC",
+  "VRV / VRF System",
+  "AHU Unit",
+  "Chiller Unit",
+  "Refrigerator / Deep Freezer",
+  "Water Cooler",
+  "Cooler",
+  "House Wiring & Panel",
+  "DB / MCB / MCCB Work",
+  "Earthing & Lightning Arrester",
+  "Three Phase Industrial Panel",
+  "Inverter / UPS / Battery Setup",
+  "Pipe Fitting & Leakage Repair",
+  "Sanitary & Bathroom Fitting",
+  "Water Tank Installation",
+  "Boring & Submersible Pump Work",
+  "Drainage & Sewer Line Fitting",
+  "Pressure Pump Installation",
+  "Flooring & Tiling",
+  "Brickwork & Plastering",
+  "RCC Roof & Pillar Casting",
+  "Waterproofing & Leakage Solution",
+  "Foundation & Excavation",
+  "Wall Putty & Painting",
+];
+
 const HINDI_MONTHS = [
   "जनवरी (January)",
   "फ़रवरी (February)",
@@ -123,6 +154,48 @@ const sendStaffTelegramAlert = async (messageText) => {
     });
   } catch (err) {
     console.error("Telegram alert error:", err);
+  }
+};
+
+// Instagram Webhook / Graph API Notice Sender
+const sendInstagramNotice = async (eventType, jobData, updatedBy = "System", customWebhookUrl = "") => {
+  const webhookUrl =
+    customWebhookUrl ||
+    localStorage.getItem("hrs_instagram_webhook_url") ||
+    "";
+  if (!webhookUrl) return;
+
+  const plainMessage =
+    `🔔 HRS JOB ALERT (${eventType})\n` +
+    `📋 जॉब नं.: ${jobData.jobSheetNo || "-"}\n` +
+    `👤 ग्राहक: ${jobData.customerName || "-"} (${jobData.customerPhone || "-"})\n` +
+    `❄️ उत्पाद: ${jobData.product || jobData.productType || "-"}\n` +
+    `📍 पता: ${jobData.customerAddress || "-"}\n` +
+    `⚡ स्टेटस: ${jobData.status || "-"}\n` +
+    (jobData.pendingBy ? `⏳ Pending By: ${jobData.pendingBy}\n` : "") +
+    `👷 अपडेट द्वारा: ${updatedBy}\n` +
+    `🕒 समय: ${jobData.date || new Date().toLocaleString("en-IN")}`;
+
+  try {
+    await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        platform: "instagram",
+        event: eventType,
+        message: plainMessage,
+        jobSheetNo: jobData.jobSheetNo,
+        customerName: jobData.customerName,
+        customerPhone: jobData.customerPhone,
+        product: jobData.product || jobData.productType,
+        status: jobData.status,
+        pendingBy: jobData.pendingBy || "",
+        updatedBy,
+        timestamp: new Date().toISOString(),
+      }),
+    });
+  } catch (err) {
+    console.warn("Instagram notice delivery skipped/failed:", err.message);
   }
 };
 
@@ -265,37 +338,73 @@ const checkIsSinglePhase = (prodType = "", prodFull = "") => {
   );
 };
 
-const getJobSheetTheme = (job) => {
+// जॉब कार्ड और प्रिंटेबल जॉब शीट के लिए कलर थीम (Part Pending = Orange, Other Pending = Yellow, Complete = White)
+const getJobCardVisualState = (job) => {
   const statusStr = String(job?.status || "").toLowerCase();
   const subOptStr = String(job?.pendingSubOption || "").toLowerCase();
   const spareOptStr = String(job?.sparePartOption || "").toLowerCase();
 
-  if (statusStr === "completed" || statusStr === "complete" || statusStr === "कंप्लीट") {
+  const isCompleted =
+    statusStr === "completed" ||
+    statusStr === "complete" ||
+    statusStr === "कंप्लीट";
+
+  const isPartPending =
+    !isCompleted &&
+    (statusStr === "part pending" ||
+      subOptStr === "part pending" ||
+      spareOptStr.includes("pending"));
+
+  const isOtherPending = !isCompleted && !isPartPending;
+
+  if (isCompleted) {
     return {
+      type: "completed",
+      cardBg: "#ffffff",
+      cardBorder: "#cbd5e1",
+      bannerBg: "",
+      bannerText: "",
+      pendingByName: "",
       pageBg: "#ffffff",
       textColor: "#000000",
-      headerBg: "#d1d5db",
+      headerBg: "#e2e8f0",
       headerText: "#000000",
-      headerBorder: "1.5px solid #4b5563",
+      headerBorder: "1.5px solid #475569",
     };
   }
 
-  if (
-    statusStr === "part pending" ||
-    subOptStr === "part pending" ||
-    spareOptStr.includes("pending")
-  ) {
+  if (isPartPending) {
     return {
-      pageBg: "#eff6ff",
+      type: "partPending",
+      cardBg: "#ffedd5", // Orange background
+      cardBorder: "#f97316",
+      bannerBg: "#ea580c",
+      bannerText: "#ffffff",
+      pendingByName:
+        job?.pendingBy ||
+        (job?.staffName && job.staffName !== "Not Assigned Yet"
+          ? job.staffName
+          : ""),
+      pageBg: "#ffedd5",
       textColor: "#000000",
-      headerBg: "#dbeafe",
-      headerText: "#1e3a8a",
-      headerBorder: "1.5px solid #2563eb",
+      headerBg: "#fed7aa",
+      headerText: "#9a3412",
+      headerBorder: "1.5px solid #ea580c",
     };
   }
 
   return {
-    pageBg: "#fefce8",
+    type: "otherPending",
+    cardBg: "#fef9c3", // Yellow background
+    cardBorder: "#eab308",
+    bannerBg: "#eab308",
+    bannerText: "#1e293b",
+    pendingByName:
+      job?.pendingBy ||
+      (job?.staffName && job.staffName !== "Not Assigned Yet"
+        ? job.staffName
+        : ""),
+    pageBg: "#fef9c3",
     textColor: "#000000",
     headerBg: "#fef08a",
     headerText: "#854d0e",
@@ -310,7 +419,7 @@ const CoolerPrintableJobSheet = ({ job }) => {
   const cSpec = job.coolerSpec || {};
   const cChk = job.coolerChecklist || {};
   const workTypes = Array.isArray(cSpec.workTypes) ? cSpec.workTypes : [];
-  const theme = getJobSheetTheme(job);
+  const theme = getJobCardVisualState(job);
 
   const rows = [];
   if (job.desc) {
@@ -350,6 +459,27 @@ const CoolerPrintableJobSheet = ({ job }) => {
         color: theme.textColor,
       }}
     >
+      {theme.type !== "completed" && theme.pendingByName && (
+        <div
+          style={{
+            backgroundColor: theme.bannerBg,
+            color: theme.bannerText,
+            padding: "4px 8px",
+            fontWeight: "bold",
+            fontSize: "11px",
+            marginBottom: "6px",
+            borderRadius: "4px",
+            display: "flex",
+            justifyContent: "space-between",
+          }}
+        >
+          <span>⏳ Pending by: {theme.pendingByName}</span>
+          <span>
+            {theme.type === "partPending" ? "PART PENDING" : "PENDING"}
+          </span>
+        </div>
+      )}
+
       <div
         style={{
           display: "flex",
@@ -619,7 +749,7 @@ const CoolerPrintableJobSheet = ({ job }) => {
 const PrintableJobSheet = ({ job, onClose }) => {
   if (!job) return null;
 
-  const theme = getJobSheetTheme(job);
+  const theme = getJobCardVisualState(job);
 
   const isWaterCoolerJob = checkIsWaterCooler(job.productType, job.product);
   const isAirCoolerJob =
@@ -829,6 +959,27 @@ const PrintableJobSheet = ({ job, onClose }) => {
             color: theme.textColor,
           }}
         >
+          {theme.type !== "completed" && theme.pendingByName && (
+            <div
+              style={{
+                backgroundColor: theme.bannerBg,
+                color: theme.bannerText,
+                padding: "4px 8px",
+                fontWeight: "bold",
+                fontSize: "11px",
+                marginBottom: "6px",
+                borderRadius: "4px",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span>⏳ Pending by: {theme.pendingByName}</span>
+              <span>
+                {theme.type === "partPending" ? "PART PENDING" : "PENDING"}
+              </span>
+            </div>
+          )}
+
           <div
             style={{
               display: "flex",
@@ -1789,6 +1940,11 @@ export default function App() {
   const [registeredStaff, setRegisteredStaff] = useState([]);
   const [newStaffName, setNewStaffName] = useState("");
   const [newStaffPhone, setNewStaffPhone] = useState("");
+  const [newStaffProducts, setNewStaffProducts] = useState([]);
+  const [editingStaffProducts, setEditingStaffProducts] = useState(null);
+  const [instaWebhookInput, setInstaWebhookInput] = useState(
+    () => localStorage.getItem("hrs_instagram_webhook_url") || ""
+  );
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
 
@@ -1869,6 +2025,9 @@ export default function App() {
   const [staffLoggedIn, setStaffLoggedIn] = useState(Boolean(savedStaffSession));
   const [currentStaffName, setCurrentStaffName] = useState(
     savedStaffSession?.name || ""
+  );
+  const [isAuthorizedStaff, setIsAuthorizedStaff] = useState(
+    savedStaffSession ? Boolean(savedStaffSession.isAuthorized) : false
   );
   const [staffGpsLocation, setStaffGpsLocation] = useState("Fetching GPS...");
   const [staffSubTab, setStaffSubTab] = useState("menu");
@@ -2207,7 +2366,7 @@ export default function App() {
             })`
           );
 
-          if (staffLoggedIn && staffPhoneInput) {
+          if (staffLoggedIn && isAuthorizedStaff && staffPhoneInput) {
             const movedEnough =
               !lastSavedCoords ||
               Math.abs(lastSavedCoords.lat - lat) > 0.0008 ||
@@ -2232,9 +2391,9 @@ export default function App() {
       );
     };
 
-    captureCurrentPos(staffLoggedIn ? "IN" : "PING");
+    captureCurrentPos(staffLoggedIn && isAuthorizedStaff ? "IN" : "PING");
 
-    if (staffLoggedIn && staffPhoneInput) {
+    if (staffLoggedIn && isAuthorizedStaff && staffPhoneInput) {
       if (navigator.geolocation) {
         watchId = navigator.geolocation.watchPosition(
           (pos) => {
@@ -2272,7 +2431,7 @@ export default function App() {
       }
       if (intervalId !== null) clearInterval(intervalId);
     };
-  }, [staffLoggedIn, staffPhoneInput]);
+  }, [staffLoggedIn, isAuthorizedStaff, staffPhoneInput]);
 
   useEffect(() => {
     const unsubJobs = onSnapshot(
@@ -2344,7 +2503,7 @@ export default function App() {
   }, [isSignatureModalOpen]);
 
   // =========================================================
-  // ADMIN STAFF LIST (WHITELIST) & IN / OUT HANDLERS
+  // ADMIN STAFF LIST (WHITELIST + ASSIGNED PRODUCTS) & IN / OUT HANDLERS
   // =========================================================
   const handleAddRegisteredStaff = async (e) => {
     e.preventDefault();
@@ -2362,6 +2521,7 @@ export default function App() {
     const staffObj = {
       phone: cleanPhone,
       name: cleanName,
+      assignedProducts: newStaffProducts,
       addedAt: new Date().toLocaleDateString("en-IN"),
     };
 
@@ -2369,9 +2529,26 @@ export default function App() {
       await setDoc(doc(db, "registered_staff", cleanPhone), staffObj);
       setNewStaffName("");
       setNewStaffPhone("");
+      setNewStaffProducts([]);
       alert(`✅ ${cleanName} (${cleanPhone}) को स्टाफ लिस्ट में जोड़ दिया गया!`);
     } catch (err) {
       alert("स्टाफ सेव करने में त्रुटि: " + err.message);
+    }
+  };
+
+  const handleSaveStaffAssignedProducts = async (phone, productsList) => {
+    try {
+      await updateDoc(doc(db, "registered_staff", phone), {
+        assignedProducts: productsList,
+      });
+      setRegisteredStaff((prev) =>
+        prev.map((s) =>
+          s.phone === phone ? { ...s, assignedProducts: productsList } : s
+        )
+      );
+      alert("✅ स्टाफ के प्रोडक्ट्स सफलतापूर्वक अपडेट हो गए!");
+    } catch (err) {
+      alert("प्रोडक्ट्स सेव करने में त्रुटि: " + err.message);
     }
   };
 
@@ -2817,6 +2994,7 @@ export default function App() {
       desc: problemDesc,
       status: "Pending",
       pendingSubOption: "-",
+      pendingBy: "",
       date:
         day + "/" + month + "/" + now.getFullYear() + " " + hours + ":" + minutes,
       staffName: "Not Assigned Yet",
@@ -2834,6 +3012,25 @@ export default function App() {
     };
 
     setJobSheets([newEntry, ...jobSheets]);
+
+    // ऑनलाइन कम्प्लेंट दर्ज होते ही Telegram और Instagram दोनों पर नोटिस भेजें
+    if (navigator.onLine) {
+      const onlineTgMsg =
+        `🌐 <b>NEW ONLINE COMPLAINT</b>\n` +
+        `<b>कम्प्लेंट नं.:</b> <code>${jobSheetNo}</code>\n` +
+        `<b>कस्टमर:</b> ${custNameInput} (${custPhone})\n` +
+        `<b>पता:</b> ${custAddressInput}\n` +
+        `<b>उत्पाद:</b> ${newEntry.product}\n` +
+        `<b>समस्या:</b> ${problemDesc}\n` +
+        `<b>समय:</b> ${newEntry.date}`;
+      sendStaffTelegramAlert(onlineTgMsg);
+      sendInstagramNotice(
+        "New Online Complaint",
+        newEntry,
+        `Customer (${custNameInput})`
+      );
+    }
+
     setDoc(doc(db, "jobs", jobSheetNo), newEntry)
       .then(() => {
         currentPhotosSnapshot.forEach(async (item) => {
@@ -2867,6 +3064,7 @@ export default function App() {
     );
   };
 
+  // कोई भी नंबर लॉगिन करके पूरा काम/स्लाइड चला सकेगा, लेकिन अंत में सेव नहीं करेगा (यदि रजिस्टर्ड स्टाफ नहीं है)
   const handleSendOtp = async (e) => {
     e.preventDefault();
     const cleanPhone = staffPhoneInput.trim();
@@ -2888,12 +3086,8 @@ export default function App() {
       }
     }
 
-    if (!matchedStaff && cleanPhone !== "6393787949") {
-      alert(
-        "❌ यह मोबाइल नंबर एडमिन की Staff List में रजिस्टर्ड नहीं है!\nकृपया पहले एडमिन पैनल से अपना नंबर जुड़वाएं।"
-      );
-      return;
-    }
+    const authorized = Boolean(matchedStaff) || cleanPhone === "6393787949";
+    setIsAuthorizedStaff(authorized);
 
     const otp = Math.floor(1000 + Math.random() * 9000).toString();
     setGeneratedOtp(otp);
@@ -2920,35 +3114,40 @@ export default function App() {
         JSON.stringify({
           phone: cleanPhone,
           name: staffLabel,
+          isAuthorized: isAuthorizedStaff,
           loginTime: Date.now(),
         })
       );
 
       recordUserLogin(cleanPhone, "staff", staffLabel);
 
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            const lat = position.coords.latitude;
-            const lng = position.coords.longitude;
-            setStaffGpsLocation(
-              `Lat: ${lat.toFixed(4)}, Lng: ${lng.toFixed(4)} (GPS Active)`
-            );
-            logStaffAttendancePoint(
-              cleanPhone,
-              staffLabel,
-              { lat, lng },
-              "IN"
-            );
-          },
-          () => {
-            setStaffGpsLocation("Prayagraj (GPS Default)");
-            logStaffAttendancePoint(cleanPhone, staffLabel, null, "IN");
-          }
-        );
+      if (isAuthorizedStaff) {
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            (position) => {
+              const lat = position.coords.latitude;
+              const lng = position.coords.longitude;
+              setStaffGpsLocation(
+                `Lat: ${lat.toFixed(4)}, Lng: ${lng.toFixed(4)} (GPS Active)`
+              );
+              logStaffAttendancePoint(
+                cleanPhone,
+                staffLabel,
+                { lat, lng },
+                "IN"
+              );
+            },
+            () => {
+              setStaffGpsLocation("Prayagraj (GPS Default)");
+              logStaffAttendancePoint(cleanPhone, staffLabel, null, "IN");
+            }
+          );
+        } else {
+          setStaffGpsLocation("Prayagraj (No GPS Support)");
+          logStaffAttendancePoint(cleanPhone, staffLabel, null, "IN");
+        }
       } else {
-        setStaffGpsLocation("Prayagraj (No GPS Support)");
-        logStaffAttendancePoint(cleanPhone, staffLabel, null, "IN");
+        setStaffGpsLocation("Preview / Non-Saving Mode");
       }
     } else {
       alert("गलत OTP! कृपया सही OTP दर्ज करें।");
@@ -2960,13 +3159,16 @@ export default function App() {
     const name = currentStaffName || `Staff (${phone})`;
 
     const finalizeLogout = (coords) => {
-      logStaffAttendancePoint(phone, name, coords, "OUT");
+      if (isAuthorizedStaff) {
+        logStaffAttendancePoint(phone, name, coords, "OUT");
+      }
       localStorage.removeItem("mq_active_staff_session");
       setStaffLoggedIn(false);
-      alert("आप सफलतापूर्वक लॉग आउट हो गए हैं। आपका OUT समय और आज का रूट सेव हो गया है।");
+      setIsAuthorizedStaff(false);
+      alert("आप सफलतापूर्वक लॉग आउट हो गए हैं।");
     };
 
-    if (navigator.geolocation) {
+    if (isAuthorizedStaff && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) =>
           finalizeLogout({
@@ -3141,6 +3343,16 @@ export default function App() {
       return;
     }
 
+    // यदि लॉगिन किया गया नंबर रजिस्टर्ड स्टाफ में नहीं है, तो पूरा काम चलने के बाद भी सेव नहीं करेगा
+    if (!isAuthorizedStaff) {
+      alert(
+        "⚠️ यह नंबर अधिकृत स्टाफ सूची में दर्ज नहीं है, इसलिए आपका कार्य सेव नहीं किया गया है।"
+      );
+      resetJobForm();
+      setStaffSubTab("menu");
+      return;
+    }
+
     const now = new Date();
     const day = String(now.getDate()).padStart(2, "0");
     const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -3177,6 +3389,8 @@ export default function App() {
         ? "Part Pending"
         : "Pending";
 
+    const activeStaffLabel = currentStaffName || "Staff (Unknown)";
+
     const firstPartName =
       activeUsedParts.length > 0
         ? activeUsedParts[0].partName || "Used Part"
@@ -3200,9 +3414,11 @@ export default function App() {
           : "General Service / Repair"),
       status: finalStatus,
       pendingSubOption: jobStatusType === "Pending" ? pendingSubOption : "-",
+      // Pending होने पर करने वाले स्टाफ का नाम सेव रहेगा, Complete होने पर अपने आप हट जाएगा
+      pendingBy: finalStatus === "Completed" ? "" : activeStaffLabel,
       date:
         day + "/" + month + "/" + now.getFullYear() + " " + hours + ":" + minutes,
-      staffName: currentStaffName || "Staff (Unknown)",
+      staffName: activeStaffLabel,
       staffPhone: staffPhoneInput || "0000000000",
       location: staffGpsLocation,
       photoURL: combinedPhotoUrls[0] || "",
@@ -3373,6 +3589,13 @@ export default function App() {
 
     if (navigator.onLine) {
       sendStaffTelegramAlert(telegramMsg);
+      const instaEventTitle =
+        finalStatus === "Completed"
+          ? "Job Completed"
+          : finalStatus === "Part Pending"
+          ? "Job Part Pending"
+          : `Job Pending (${pendingSubOption})`;
+      sendInstagramNotice(instaEventTitle, updatedRecord, activeStaffLabel);
     }
 
     if (!navigator.onLine) {
@@ -3461,6 +3684,28 @@ export default function App() {
     alert("स्पेयर पार्ट स्टॉक में सफलतापूर्वक जोड़ दिया गया!");
   };
 
+  // लॉगिन किए हुए स्टाफ के असाइन किए गए प्रोडक्ट्स के अनुसार जॉब फिल्टर करना
+  const loggedInStaffProfile = registeredStaff.find(
+    (s) => s.phone === staffPhoneInput.trim()
+  );
+  const staffAllowedProducts = Array.isArray(
+    loggedInStaffProfile?.assignedProducts
+  )
+    ? loggedInStaffProfile.assignedProducts
+    : [];
+
+  const filterJobsForCurrentStaff = (jobsArray) => {
+    if (staffAllowedProducts.length === 0) return jobsArray;
+    return jobsArray.filter((job) => {
+      const pType = String(job.productType || "").toLowerCase();
+      const pFull = String(job.product || "").toLowerCase();
+      return staffAllowedProducts.some((allowed) => {
+        const aLower = allowed.toLowerCase();
+        return pType === aLower || pFull.includes(aLower);
+      });
+    });
+  };
+
   const onlineComplaintsList = jobSheets.filter(
     (j) => j.status === "Pending" && j.location === "Online Booking"
   );
@@ -3474,6 +3719,12 @@ export default function App() {
       j.sparePartOption === "Pending Part" ||
       j.sparePartOption === "Pending"
   );
+
+  // स्टाफ पोर्टल के लिए फिल्टर की हुई लिस्ट (ताकि 100 कम्प्लेंट में से केवल वही दिखे जो उसे आता है)
+  const staffOnlineComplaintsList = filterJobsForCurrentStaff(onlineComplaintsList);
+  const staffPendingJobsList = filterJobsForCurrentStaff(pendingJobsList);
+  const staffCompletedJobsList = filterJobsForCurrentStaff(completedJobsList);
+  const staffPartPendingJobsList = filterJobsForCurrentStaff(partPendingJobsList);
 
   const completedByStaff = completedJobsList.reduce((acc, job) => {
     const sName = job.staffName || "Unknown Staff";
@@ -4329,7 +4580,6 @@ export default function App() {
     setSlideIndex((prev) => Math.max(0, prev - 1));
   };
 
-  // केवल "सुधार करें (Edit)" बटन दबाने पर हमेशा शुरू (पॉइंट 1) से चालू होगा
   const handleEditFromSummary = () => {
     setCheckpointStage(null);
     setSlideIndex(0);
@@ -4383,6 +4633,199 @@ export default function App() {
         minHeight: "100vh",
       }}
     >
+      {/* ADMIN: STAFF PRODUCTS ASSIGNMENT MODAL */}
+      {editingStaffProducts && (
+        <div
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            width: "100vw",
+            height: "100vh",
+            backgroundColor: "rgba(15, 23, 42, 0.65)",
+            zIndex: 9998,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            padding: "15px",
+            boxSizing: "border-box",
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: "12px",
+              maxWidth: "480px",
+              width: "100%",
+              padding: "18px",
+              boxShadow: "0 10px 25px rgba(0,0,0,0.2)",
+              display: "flex",
+              flexDirection: "column",
+              maxHeight: "85vh",
+            }}
+          >
+            <h3 style={{ margin: "0 0 4px 0", color: "#0f766e", fontSize: "17px" }}>
+              📦 {editingStaffProducts.name} — Products चुनें
+            </h3>
+            <p style={{ margin: "0 0 12px 0", fontSize: "12px", color: "#475569" }}>
+              जिन प्रोडक्ट्स पर आप टिक करेंगे, इस स्टाफ को केवल उन्हीं प्रोडक्ट्स की कम्प्लेंट व जॉब्स दिखेंगी (ताकि लिस्ट लंबी न हो)।
+            </p>
+
+            <div
+              style={{
+                display: "flex",
+                gap: "8px",
+                marginBottom: "8px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingStaffProducts({
+                    ...editingStaffProducts,
+                    assignedProducts: [...ALL_ASSIGNABLE_PRODUCTS],
+                  })
+                }
+                style={{
+                  padding: "4px 10px",
+                  fontSize: "11px",
+                  background: "#e0f2fe",
+                  color: "#0369a1",
+                  border: "1px solid #bae6fd",
+                  borderRadius: "4px",
+                  fontWeight: "bold",
+                  cursor: "pointer",
+                }}
+              >
+                सभी चुनें (Select All)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingStaffProducts({
+                    ...editingStaffProducts,
+                    assignedProducts: [],
+                  })
+                }
+                style={{
+                  padding: "4px 10px",
+                  fontSize: "11px",
+                  background: "#fee2e2",
+                  color: "#b91c1c",
+                  border: "1px solid #fecaca",
+                  borderRadius: "4px",
+                  fontWeight: "bold",
+                  cursor: "pointer",
+                }}
+              >
+                सभी हटाएं (Clear All)
+              </button>
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                overflowY: "auto",
+                border: "1.5px solid #cbd5e1",
+                borderRadius: "8px",
+                padding: "10px",
+                background: "#f8fafc",
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+              }}
+            >
+              {ALL_ASSIGNABLE_PRODUCTS.map((prod) => {
+                const currentList = editingStaffProducts.assignedProducts || [];
+                const checked = currentList.includes(prod);
+                return (
+                  <label
+                    key={prod}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      padding: "8px 10px",
+                      background: checked ? "#f0fdfa" : "#ffffff",
+                      border: checked
+                        ? "1.5px solid #14b8a6"
+                        : "1px solid #e2e8f0",
+                      borderRadius: "6px",
+                      cursor: "pointer",
+                      fontSize: "13px",
+                      fontWeight: checked ? "bold" : "normal",
+                      color: "#0f172a",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const nextList = e.target.checked
+                          ? [...currentList, prod]
+                          : currentList.filter((item) => item !== prod);
+                        setEditingStaffProducts({
+                          ...editingStaffProducts,
+                          assignedProducts: nextList,
+                        });
+                      }}
+                      style={{ width: "17px", height: "17px" }}
+                    />
+                    <span>{prod}</span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: "10px",
+                marginTop: "14px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setEditingStaffProducts(null)}
+                style={{
+                  padding: "10px 16px",
+                  background: "#e2e8f0",
+                  color: "#334155",
+                  border: "none",
+                  borderRadius: "6px",
+                  fontWeight: "bold",
+                  cursor: "pointer",
+                }}
+              >
+                रद्द करें (Cancel)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleSaveStaffAssignedProducts(
+                    editingStaffProducts.phone,
+                    editingStaffProducts.assignedProducts || []
+                  );
+                  setEditingStaffProducts(null);
+                }}
+                style={{
+                  padding: "10px 18px",
+                  background: "#0f766e",
+                  color: "#fff",
+                  border: "none",
+                  borderRadius: "6px",
+                  fontWeight: "bold",
+                  cursor: "pointer",
+                }}
+              >
+                ✅ Products सेव करें
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* फुल-स्क्रीन सिग्नेचर मॉडल */}
       {isSignatureModalOpen && (
         <div
@@ -4974,51 +5417,58 @@ export default function App() {
                 ) : (
                   jobSheets
                     .filter((j) => j.customerPhone === custPhone)
-                    .map((job) => (
-                      <div
-                        key={job.jobSheetNo}
-                        style={{
-                          border: "1px solid #e2e8f0",
-                          padding: "10px",
-                          borderRadius: "6px",
-                          marginBottom: "10px",
-                          background: "#fafafa",
-                        }}
-                      >
+                    .map((job) => {
+                      const vState = getJobCardVisualState(job);
+                      return (
                         <div
+                          key={job.jobSheetNo}
                           style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            fontSize: "13px",
-                            fontWeight: "bold",
+                            border: `1.5px solid ${vState.cardBorder}`,
+                            padding: "10px",
+                            borderRadius: "6px",
+                            marginBottom: "10px",
+                            background: vState.cardBg,
                           }}
                         >
-                          <span>
-                            {job.jobSheetNo} ({job.customerName})
-                          </span>
-                          <span
+                          <div
                             style={{
-                              color:
-                                job.status === "Completed" ? "green" : "orange",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              fontSize: "13px",
+                              fontWeight: "bold",
                             }}
                           >
-                            {job.status}
-                          </span>
+                            <span>
+                              {job.jobSheetNo} ({job.customerName})
+                            </span>
+                            <span
+                              style={{
+                                color:
+                                  job.status === "Completed"
+                                    ? "#166534"
+                                    : vState.type === "partPending"
+                                    ? "#c2410c"
+                                    : "#a16207",
+                              }}
+                            >
+                              {job.status}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "13px", marginTop: "4px" }}>
+                            {job.product} - {job.desc}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "11px",
+                              color: "#475569",
+                              marginTop: "4px",
+                            }}
+                          >
+                            पता: {job.customerAddress} | तारीख: {job.date}
+                          </div>
                         </div>
-                        <div style={{ fontSize: "13px", marginTop: "4px" }}>
-                          {job.product} - {job.desc}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: "11px",
-                            color: "#64748b",
-                            marginTop: "4px",
-                          }}
-                        >
-                          पता: {job.customerAddress} | तारीख: {job.date}
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                 )}
               </div>
             </div>
@@ -5049,7 +5499,7 @@ export default function App() {
                   style={{ display: "flex", flexDirection: "column", gap: "12px" }}
                 >
                   <p style={{ margin: "0", fontSize: "13px", color: "#64748b" }}>
-                    अपना रजिस्टर्ड मोबाइल नंबर दर्ज करें:
+                    अपना मोबाइल नंबर दर्ज करें:
                   </p>
                   <input
                     type="tel"
@@ -5133,12 +5583,25 @@ export default function App() {
                     <div
                       style={{
                         fontSize: "11px",
-                        color: "#166534",
+                        color: isAuthorizedStaff ? "#166534" : "#b45309",
                         fontWeight: "bold",
                       }}
                     >
-                      ● Duty IN Active (GPS रूट रिकॉर्ड हो रहा है)
+                      {isAuthorizedStaff
+                        ? "● Duty IN Active (GPS रूट रिकॉर्ड हो रहा है)"
+                        : "● Guest / Unregistered Login (अंत में सेव नहीं होगा)"}
                     </div>
+                    {staffAllowedProducts.length > 0 && (
+                      <div
+                        style={{
+                          fontSize: "11px",
+                          color: "#0f766e",
+                          marginTop: "2px",
+                        }}
+                      >
+                        📦 Assigned Products: {staffAllowedProducts.join(", ")}
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -5210,7 +5673,7 @@ export default function App() {
                       cursor: "pointer",
                     }}
                   >
-                    📋 ऑनलाइन शिकायतें देखें ({onlineComplaintsList.length})
+                    📋 ऑनलाइन शिकायतें देखें ({staffOnlineComplaintsList.length})
                   </button>
                   <button
                     type="button"
@@ -5227,7 +5690,7 @@ export default function App() {
                       cursor: "pointer",
                     }}
                   >
-                    ⏳ पेंडिंग जॉब्स ({pendingJobsList.length})
+                    ⏳ पेंडिंग जॉब्स ({staffPendingJobsList.length})
                   </button>
                   <button
                     type="button"
@@ -5244,7 +5707,7 @@ export default function App() {
                       cursor: "pointer",
                     }}
                   >
-                    ✅ कम्पलीट जॉब्स ({completedJobsList.length})
+                    ✅ कम्पलीट जॉब्स ({staffCompletedJobsList.length})
                   </button>
                   <button
                     type="button"
@@ -5261,7 +5724,7 @@ export default function App() {
                       cursor: "pointer",
                     }}
                   >
-                    ⚙️ स्पेयर पार्ट पेंडिंग ({partPendingJobsList.length})
+                    ⚙️ स्पेयर पार्ट पेंडिंग ({staffPartPendingJobsList.length})
                   </button>
                 </div>
               )}
@@ -5283,21 +5746,23 @@ export default function App() {
                   >
                     ← पीछे जाएं
                   </button>
-                  <h4>ऑनलाइन प्राप्त शिकायतें (Online Complaints)</h4>
-                  {onlineComplaintsList.length === 0 ? (
+                  <h4>
+                    ऑनलाइन प्राप्त शिकायतें ({staffOnlineComplaintsList.length})
+                  </h4>
+                  {staffOnlineComplaintsList.length === 0 ? (
                     <p style={{ color: "#64748b" }}>
-                      कोई नई ऑनलाइन शिकायत उपलब्ध नहीं है।
+                      आपके प्रोडक्ट्स के लिए कोई नई ऑनलाइन शिकायत उपलब्ध नहीं है।
                     </p>
                   ) : (
-                    onlineComplaintsList.map((job) => (
+                    staffOnlineComplaintsList.map((job) => (
                       <div
                         key={job.jobSheetNo}
                         style={{
-                          border: "1px solid #e2e8f0",
+                          border: "1.5px solid #eab308",
                           padding: "10px",
                           borderRadius: "6px",
                           marginBottom: "10px",
-                          background: "#fafafa",
+                          background: "#fef9c3",
                         }}
                       >
                         <div>
@@ -5382,48 +5847,81 @@ export default function App() {
                     ← पीछे जाएं
                   </button>
                   <h4>पेंडिंग जॉब्स (Pending Jobs)</h4>
-                  {pendingJobsList.length === 0 ? (
+                  {staffPendingJobsList.length === 0 ? (
                     <p style={{ color: "#64748b" }}>कोई पेंडिंग जॉब नहीं है।</p>
                   ) : (
-                    pendingJobsList.map((job) => (
-                      <div
-                        key={job.jobSheetNo}
-                        style={{
-                          border: "1px solid #fcd34d",
-                          padding: "10px",
-                          borderRadius: "6px",
-                          marginBottom: "10px",
-                          background: "#fffbeb",
-                        }}
-                      >
-                        <div>
-                          <strong>नंबर:</strong> {job.jobSheetNo}
-                        </div>
-                        <div>
-                          <strong>कस्टमर:</strong> {job.customerName} (
-                          {job.customerPhone})
-                        </div>
-                        <div>
-                          <strong>विवरण:</strong> {job.desc}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleFillComplaintToNewJob(job)}
+                    staffPendingJobsList.map((job) => {
+                      const vState = getJobCardVisualState(job);
+                      return (
+                        <div
+                          key={job.jobSheetNo}
                           style={{
-                            marginTop: "8px",
-                            padding: "6px 12px",
-                            backgroundColor: "#f59e0b",
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: "4px",
-                            fontSize: "12px",
-                            cursor: "pointer",
+                            border: `1.5px solid ${vState.cardBorder}`,
+                            padding: "10px",
+                            borderRadius: "6px",
+                            marginBottom: "10px",
+                            background: vState.cardBg,
                           }}
                         >
-                          जारी रखें / अपडेट करें
-                        </button>
-                      </div>
-                    ))
+                          {/* बिना खोले ऊपर ही दिखेगा कि किसने Pending किया है */}
+                          {vState.pendingByName && (
+                            <div
+                              style={{
+                                background: vState.bannerBg,
+                                color: vState.bannerText,
+                                padding: "4px 8px",
+                                borderRadius: "4px",
+                                fontSize: "12px",
+                                fontWeight: "bold",
+                                marginBottom: "6px",
+                                display: "flex",
+                                justifyContent: "space-between",
+                              }}
+                            >
+                              <span>⏳ Pending by: {vState.pendingByName}</span>
+                              <span>
+                                {vState.type === "partPending"
+                                  ? "(Part Pending)"
+                                  : "(Pending)"}
+                              </span>
+                            </div>
+                          )}
+                          <div>
+                            <strong>नंबर:</strong> {job.jobSheetNo}
+                          </div>
+                          <div>
+                            <strong>कस्टमर:</strong> {job.customerName} (
+                            {job.customerPhone})
+                          </div>
+                          <div>
+                            <strong>उत्पाद:</strong> {job.product}
+                          </div>
+                          <div>
+                            <strong>विवरण:</strong> {job.desc}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleFillComplaintToNewJob(job)}
+                            style={{
+                              marginTop: "8px",
+                              padding: "6px 12px",
+                              backgroundColor:
+                                vState.type === "partPending"
+                                  ? "#ea580c"
+                                  : "#ca8a04",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "4px",
+                              fontSize: "12px",
+                              fontWeight: "bold",
+                              cursor: "pointer",
+                            }}
+                          >
+                            जारी रखें / अपडेट करें
+                          </button>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -5447,21 +5945,21 @@ export default function App() {
                     ← पीछे जाएं
                   </button>
                   <h4 className="no-print">कम्पलीट जॉब्स (Completed Jobs)</h4>
-                  {completedJobsList.length === 0 ? (
+                  {staffCompletedJobsList.length === 0 ? (
                     <p style={{ color: "#64748b" }}>
                       अभी तक कोई जॉब कम्पलीट नहीं हुई है।
                     </p>
                   ) : (
-                    completedJobsList.map((job) => (
+                    staffCompletedJobsList.map((job) => (
                       <div
                         key={job.jobSheetNo}
                         className="no-print"
                         style={{
-                          border: "1px solid #86efac",
+                          border: "1.5px solid #cbd5e1",
                           padding: "10px",
                           borderRadius: "6px",
                           marginBottom: "10px",
-                          background: "#f0fdf4",
+                          background: "#ffffff", // Complete होने पर White background और ऊपर से नाम हट गया
                         }}
                       >
                         <div
@@ -5525,51 +6023,70 @@ export default function App() {
                     ← पीछे जाएं
                   </button>
                   <h4>स्पेयर पार्ट पेंडिंग</h4>
-                  {partPendingJobsList.length === 0 ? (
+                  {staffPartPendingJobsList.length === 0 ? (
                     <p style={{ color: "#64748b" }}>
                       कोई स्पेयर पार्ट पेंडिंग जॉब नहीं है।
                     </p>
                   ) : (
-                    partPendingJobsList.map((job) => (
-                      <div
-                        key={job.jobSheetNo}
-                        style={{
-                          border: "1px solid #c4b5fd",
-                          padding: "10px",
-                          borderRadius: "6px",
-                          marginBottom: "10px",
-                          background: "#f5f3ff",
-                        }}
-                      >
-                        <div>
-                          <strong>नंबर:</strong> {job.jobSheetNo}
-                        </div>
-                        <div>
-                          <strong>कस्टमर:</strong> {job.customerName} (
-                          {job.customerPhone})
-                        </div>
-                        <div>
-                          <strong>मंगवाना है पार्ट:</strong> {job.sparePartName}{" "}
-                          (मॉडल: {job.sparePartModel})
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleFillComplaintToNewJob(job)}
+                    staffPartPendingJobsList.map((job) => {
+                      const vState = getJobCardVisualState(job);
+                      return (
+                        <div
+                          key={job.jobSheetNo}
                           style={{
-                            marginTop: "8px",
-                            padding: "6px 12px",
-                            backgroundColor: "#8b5cf6",
-                            color: "#fff",
-                            border: "none",
-                            borderRadius: "4px",
-                            fontSize: "12px",
-                            cursor: "pointer",
+                            border: "1.5px solid #f97316",
+                            padding: "10px",
+                            borderRadius: "6px",
+                            marginBottom: "10px",
+                            background: "#ffedd5", // Part Pending Orange background
                           }}
                         >
-                          पार्ट स्टेटस अपडेट करें
-                        </button>
-                      </div>
-                    ))
+                          {vState.pendingByName && (
+                            <div
+                              style={{
+                                background: "#ea580c",
+                                color: "#ffffff",
+                                padding: "4px 8px",
+                                borderRadius: "4px",
+                                fontSize: "12px",
+                                fontWeight: "bold",
+                                marginBottom: "6px",
+                              }}
+                            >
+                              ⏳ Pending by: {vState.pendingByName} (Part Pending)
+                            </div>
+                          )}
+                          <div>
+                            <strong>नंबर:</strong> {job.jobSheetNo}
+                          </div>
+                          <div>
+                            <strong>कस्टमर:</strong> {job.customerName} (
+                            {job.customerPhone})
+                          </div>
+                          <div>
+                            <strong>मंगवाना है पार्ट:</strong> {job.sparePartName}{" "}
+                            (मॉडल: {job.sparePartModel})
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleFillComplaintToNewJob(job)}
+                            style={{
+                              marginTop: "8px",
+                              padding: "6px 12px",
+                              backgroundColor: "#ea580c",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "4px",
+                              fontSize: "12px",
+                              fontWeight: "bold",
+                              cursor: "pointer",
+                            }}
+                          >
+                            पार्ट स्टेटस अपडेट करें
+                          </button>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -5621,7 +6138,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* केवल रीड-ओनली लिस्ट: कहीं भी क्लिक करने पर जंप नहीं होगा */}
                       <div
                         style={{
                           border: "1.5px solid #cbd5e1",
@@ -6488,13 +7004,13 @@ export default function App() {
                                       style={inputStyle}
                                     >
                                       <option value="Part Pending">
-                                        Part Pending (पार्ट प्रतीक्षित)
+                                        Part Pending (पार्ट प्रतीक्षित — Orange)
                                       </option>
                                       <option value="Repeat Complaint">
-                                        Repeat Complaint
+                                        Repeat Complaint (अन्य वजह — Yellow)
                                       </option>
                                       <option value="Customer Busy">
-                                        Customer Busy
+                                        Customer Busy (अन्य वजह — Yellow)
                                       </option>
                                     </select>
                                   </>
@@ -6864,7 +7380,25 @@ export default function App() {
                           cursor: "pointer",
                         }}
                       >
-                        👷 स्टाफ लिस्ट ({registeredStaff.length})
+                        👷 स्टाफ लिस्ट &amp; Products ({registeredStaff.length})
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setAdminMainTab("instagramAlert")}
+                        style={{
+                          padding: "14px",
+                          backgroundColor: "#be185d",
+                          color: "#fff",
+                          border: "none",
+                          borderRadius: "8px",
+                          fontWeight: "bold",
+                          fontSize: "15px",
+                          textAlign: "left",
+                          cursor: "pointer",
+                        }}
+                      >
+                        📲 Instagram नोटिस सेटिंग (Auto Alert)
                       </button>
                     </div>
                   ) : (
@@ -7049,10 +7583,10 @@ export default function App() {
                                     <div
                                       key={job.jobSheetNo}
                                       style={{
-                                        border: "1px solid #86efac",
+                                        border: "1.5px solid #cbd5e1",
                                         borderRadius: "6px",
                                         marginBottom: "8px",
-                                        background: "#f0fdf4",
+                                        background: "#ffffff", // Complete होने पर White background
                                         overflow: "hidden",
                                       }}
                                     >
@@ -7108,7 +7642,7 @@ export default function App() {
                                         <div
                                           style={{
                                             padding: "10px 12px",
-                                            borderTop: "1px solid #bbf7d0",
+                                            borderTop: "1px solid #e2e8f0",
                                             background: "#ffffff",
                                             fontSize: "12px",
                                             color: "#334155",
@@ -7145,24 +7679,31 @@ export default function App() {
                                                 0
                                             ).toFixed(2)}
                                           </div>
-                                          <button
-                                            type="button"
-                                            onClick={() => setInspectedJob(job)}
-                                            style={{
-                                              marginTop: "6px",
-                                              alignSelf: "flex-start",
-                                              padding: "6px 12px",
-                                              background: "#0284c7",
-                                              color: "#fff",
-                                              border: "none",
-                                              borderRadius: "4px",
-                                              fontSize: "12px",
-                                              fontWeight: "bold",
-                                              cursor: "pointer",
-                                            }}
-                                          >
-                                            📄 पूरी जॉब शीट खोलें / प्रिंट करें
-                                          </button>
+                                          <div>
+                                            <strong>कस्टमर रिमार्क:</strong>{" "}
+                                            {job.feedback || "-"}
+                                          </div>
+
+                                          <div style={{ marginTop: "6px" }}>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setInspectedJob(job)
+                                              }
+                                              style={{
+                                                padding: "6px 12px",
+                                                background: "#0284c7",
+                                                color: "#fff",
+                                                border: "none",
+                                                borderRadius: "4px",
+                                                fontSize: "12px",
+                                                fontWeight: "bold",
+                                                cursor: "pointer",
+                                              }}
+                                            >
+                                              🖨️ पूरी जॉब शीट खोलें / प्रिंट करें
+                                            </button>
+                                          </div>
                                         </div>
                                       )}
                                     </div>
@@ -7189,7 +7730,7 @@ export default function App() {
                               </h4>
                               {Object.keys(pendingByStaff).length === 0 ? (
                                 <p style={{ color: "#64748b", fontSize: "13px" }}>
-                                  कोई पेंडिंग जॉब उपलब्ध नहीं है।
+                                  कोई पेंडिंग जॉब नहीं है।
                                 </p>
                               ) : (
                                 Object.keys(pendingByStaff).map((staffName) => (
@@ -7204,7 +7745,7 @@ export default function App() {
                                       padding: "12px",
                                       borderRadius: "6px",
                                       marginBottom: "8px",
-                                      background: "#fffbeb",
+                                      background: "#f8fafc",
                                       cursor: "pointer",
                                       display: "flex",
                                       justifyContent: "space-between",
@@ -7261,17 +7802,40 @@ export default function App() {
                                 (job) => {
                                   const isOpen =
                                     expandedJobNo === job.jobSheetNo;
+                                  const vState = getJobCardVisualState(job);
                                   return (
                                     <div
                                       key={job.jobSheetNo}
                                       style={{
-                                        border: "1px solid #fcd34d",
+                                        border: `1.5px solid ${vState.cardBorder}`,
                                         borderRadius: "6px",
                                         marginBottom: "8px",
-                                        background: "#fffbeb",
+                                        background: vState.cardBg, // Part Pending Orange, Other Pending Yellow
                                         overflow: "hidden",
                                       }}
                                     >
+                                      {vState.pendingByName && (
+                                        <div
+                                          style={{
+                                            background: vState.bannerBg,
+                                            color: vState.bannerText,
+                                            padding: "4px 10px",
+                                            fontSize: "11.5px",
+                                            fontWeight: "bold",
+                                            display: "flex",
+                                            justifyContent: "space-between",
+                                          }}
+                                        >
+                                          <span>
+                                            ⏳ Pending by: {vState.pendingByName}
+                                          </span>
+                                          <span>
+                                            {vState.type === "partPending"
+                                              ? "Part Pending"
+                                              : "Pending"}
+                                          </span>
+                                        </div>
+                                      )}
                                       <div
                                         onClick={() =>
                                           setExpandedJobNo(
@@ -7305,7 +7869,7 @@ export default function App() {
                                             {job.customerName}
                                           </strong>
                                           <span style={{ color: "#94a3b8" }}>|</span>
-                                          <strong style={{ color: "#d97706" }}>
+                                          <strong style={{ color: "#2563eb" }}>
                                             {job.jobSheetNo}
                                           </strong>
                                         </div>
@@ -7324,8 +7888,8 @@ export default function App() {
                                         <div
                                           style={{
                                             padding: "10px 12px",
-                                            borderTop: "1px solid #fde68a",
-                                            background: "#ffffff",
+                                            borderTop: "1px solid rgba(0,0,0,0.12)",
+                                            background: "rgba(255,255,255,0.65)",
                                             fontSize: "12px",
                                             color: "#334155",
                                             display: "flex",
@@ -7346,35 +7910,39 @@ export default function App() {
                                             {job.product}
                                           </div>
                                           <div>
-                                            <strong>स्टेटस / कारण:</strong>{" "}
-                                            {job.status}{" "}
-                                            {job.pendingSubOption &&
-                                            job.pendingSubOption !== "-"
-                                              ? `(${job.pendingSubOption})`
-                                              : ""}
+                                            <strong>समस्या / फॉल्ट:</strong>{" "}
+                                            {job.faultDetails || "-"}
                                           </div>
                                           <div>
                                             <strong>विवरण:</strong>{" "}
                                             {job.desc || "-"}
                                           </div>
-                                          <button
-                                            type="button"
-                                            onClick={() => setInspectedJob(job)}
-                                            style={{
-                                              marginTop: "6px",
-                                              alignSelf: "flex-start",
-                                              padding: "6px 12px",
-                                              background: "#d97706",
-                                              color: "#fff",
-                                              border: "none",
-                                              borderRadius: "4px",
-                                              fontSize: "12px",
-                                              fontWeight: "bold",
-                                              cursor: "pointer",
-                                            }}
-                                          >
-                                            📄 पूरी जॉब शीट खोलें / प्रिंट करें
-                                          </button>
+                                          <div>
+                                            <strong>पार्ट की स्थिति:</strong>{" "}
+                                            {job.sparePartOption} -{" "}
+                                            {job.sparePartName}
+                                          </div>
+
+                                          <div style={{ marginTop: "6px" }}>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setInspectedJob(job)
+                                              }
+                                              style={{
+                                                padding: "6px 12px",
+                                                background: "#d97706",
+                                                color: "#fff",
+                                                border: "none",
+                                                borderRadius: "4px",
+                                                fontSize: "12px",
+                                                fontWeight: "bold",
+                                                cursor: "pointer",
+                                              }}
+                                            >
+                                              🖨️ पूरी जॉब शीट खोलें / प्रिंट करें
+                                            </button>
+                                          </div>
                                         </div>
                                       )}
                                     </div>
@@ -7405,7 +7973,7 @@ export default function App() {
                             padding: "6px",
                             backgroundColor:
                               adminSpareSubTab === "stock"
-                                ? "#166534"
+                                ? "#0284c7"
                                 : "#f1f5f9",
                             color:
                               adminSpareSubTab === "stock" ? "#fff" : "#334155",
@@ -7448,56 +8016,54 @@ export default function App() {
                           <form
                             onSubmit={handleAddStockItem}
                             style={{
-                              background: "#f8fafc",
-                              padding: "10px",
-                              borderRadius: "6px",
-                              border: "1px solid #cbd5e1",
-                              marginBottom: "12px",
                               display: "flex",
                               flexDirection: "column",
                               gap: "8px",
+                              background: "#f8fafc",
+                              padding: "10px",
+                              borderRadius: "6px",
+                              marginBottom: "12px",
+                              border: "1px solid #cbd5e1",
                             }}
                           >
-                            <strong style={{ fontSize: "12px" }}>
-                              नया स्पेयर पार्ट जोड़ें:
-                            </strong>
+                            <h4 style={{ margin: "0", fontSize: "13px" }}>
+                              नया स्पेयर पार्ट स्टॉक जोड़ें
+                            </h4>
                             <input
                               type="text"
-                              placeholder="पार्ट का नाम"
+                              placeholder="पार्ट का नाम (जैसे: Compressor 1.5 Ton)"
                               value={newStockName}
                               onChange={(e) => setNewStockName(e.target.value)}
-                              style={{ ...inputStyle, fontSize: "12px" }}
+                              style={inputStyle}
                             />
-                            <div style={{ display: "flex", gap: "6px" }}>
+                            <div style={{ display: "flex", gap: "8px" }}>
                               <input
-                                type="text"
-                                placeholder="Qty"
+                                type="number"
+                                placeholder="मात्रा (Qty)"
                                 value={newStockQty}
                                 onChange={(e) => setNewStockQty(e.target.value)}
-                                style={{ ...inputStyle, flex: 1, fontSize: "12px" }}
+                                style={{ ...inputStyle, flex: 1 }}
                               />
                               <input
-                                type="text"
-                                placeholder="Rate ₹"
+                                type="number"
+                                placeholder="रेट (₹)"
                                 value={newStockRate}
-                                onChange={(e) =>
-                                  setNewStockRate(e.target.value)
-                                }
-                                style={{ ...inputStyle, flex: 1, fontSize: "12px" }}
+                                onChange={(e) => setNewStockRate(e.target.value)}
+                                style={{ ...inputStyle, flex: 1 }}
                               />
                             </div>
                             <input
                               type="text"
-                              placeholder="विवरण (वैकल्पिक)"
+                              placeholder="विवरण (Description)"
                               value={newStockDesc}
                               onChange={(e) => setNewStockDesc(e.target.value)}
-                              style={{ ...inputStyle, fontSize: "12px" }}
+                              style={inputStyle}
                             />
                             <button
                               type="submit"
                               style={{
                                 padding: "8px",
-                                background: "#166534",
+                                backgroundColor: "#166534",
                                 color: "#fff",
                                 border: "none",
                                 borderRadius: "4px",
@@ -7515,17 +8081,37 @@ export default function App() {
                               key={idx}
                               style={{
                                 border: "1px solid #e2e8f0",
-                                padding: "8px 10px",
+                                padding: "10px",
                                 borderRadius: "6px",
                                 marginBottom: "8px",
-                                background: "#fafafa",
-                                fontSize: "13px",
+                                background: "#fff",
                               }}
                             >
-                              <strong>{item.name}</strong> — Qty: {item.qty} |
-                              Rate: ₹{item.rate}
-                              <div style={{ fontSize: "11px", color: "#64748b" }}>
-                                {item.desc}
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                }}
+                              >
+                                <strong>{item.name}</strong>
+                                <span
+                                  style={{
+                                    color: "#166534",
+                                    fontWeight: "bold",
+                                    fontSize: "12px",
+                                  }}
+                                >
+                                  Qty: {item.qty} | ₹{item.rate}
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: "12px",
+                                  color: "#64748b",
+                                  marginTop: "2px",
+                                }}
+                              >
+                                विवरण: {item.desc}
                               </div>
                             </div>
                           ))}
@@ -7534,25 +8120,86 @@ export default function App() {
 
                       {adminSpareSubTab === "pendingParts" && (
                         <div>
+                          <h4
+                            style={{
+                              margin: "0 0 10px 0",
+                              fontSize: "13px",
+                              color: "#334155",
+                            }}
+                          >
+                            📁 पार्ट-वाइज पेंडिंग फ़ोल्डर:
+                          </h4>
                           {Object.keys(partsPendingByName).length === 0 ? (
                             <p style={{ color: "#64748b", fontSize: "13px" }}>
-                              कोई पेंडिंग पार्ट नहीं है।
+                              कोई पेंडिंग पार्ट उपलब्ध नहीं है।
                             </p>
                           ) : (
-                            Object.keys(partsPendingByName).map((pName) => (
+                            Object.keys(partsPendingByName).map((partKey) => (
                               <div
-                                key={pName}
+                                key={partKey}
                                 style={{
-                                  border: "1px solid #c4b5fd",
+                                  border: "1.5px solid #f97316",
                                   padding: "10px",
                                   borderRadius: "6px",
                                   marginBottom: "8px",
-                                  background: "#f5f3ff",
-                                  fontSize: "13px",
+                                  background: "#ffedd5",
                                 }}
                               >
-                                <strong>{pName}</strong> (
-                                {partsPendingByName[pName].length} जॉब्स)
+                                <div
+                                  style={{
+                                    fontWeight: "bold",
+                                    color: "#9a3412",
+                                    fontSize: "13px",
+                                  }}
+                                >
+                                  ⚙️ {partKey} ({partsPendingByName[partKey].length})
+                                </div>
+                                {partsPendingByName[partKey].map((job) => (
+                                  <div
+                                    key={job.jobSheetNo}
+                                    style={{
+                                      fontSize: "12px",
+                                      marginTop: "6px",
+                                      paddingTop: "6px",
+                                      borderTop: "1px dashed #fdba74",
+                                      display: "flex",
+                                      justifyContent: "space-between",
+                                      alignItems: "center",
+                                    }}
+                                  >
+                                    <div>
+                                      <strong>{job.jobSheetNo}</strong> -{" "}
+                                      {job.customerName} (मॉडल:{" "}
+                                      {job.sparePartModel})
+                                      {job.pendingBy && (
+                                        <div
+                                          style={{
+                                            fontSize: "11px",
+                                            color: "#c2410c",
+                                            fontWeight: "bold",
+                                          }}
+                                        >
+                                          Pending by: {job.pendingBy}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setInspectedJob(job)}
+                                      style={{
+                                        padding: "4px 8px",
+                                        background: "#ea580c",
+                                        color: "#fff",
+                                        border: "none",
+                                        borderRadius: "4px",
+                                        fontSize: "11px",
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      जॉब शीट
+                                    </button>
+                                  </div>
+                                ))}
                               </div>
                             ))
                           )}
@@ -7561,304 +8208,156 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* STAFF IN / OUT MANAGEMENT TAB (ADMIN) */}
-                  {adminMainTab === "staffInOut" && (
+                  {adminMainTab === "attendance" && (
                     <div>
                       <h4
                         style={{
                           margin: "0 0 10px 0",
-                          fontSize: "15px",
-                          color: "#0f172a",
+                          fontSize: "14px",
+                          color: "#5b21b6",
                         }}
                       >
-                        ⏱️ Staff IN / OUT प्रबंधन (Admin Control)
+                        📅 स्टाफ अटेंडेंस व लाइव GPS रूट हिस्ट्री
                       </h4>
 
-                      <form
-                        onSubmit={handleAdminMarkStaffIn}
-                        style={{
-                          background: "#f0fdf4",
-                          border: "1.5px solid #86efac",
-                          borderRadius: "8px",
-                          padding: "12px",
-                          marginBottom: "14px",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "8px",
-                        }}
-                      >
+                      {attSelectedYear !== null && (
                         <div
                           style={{
-                            fontSize: "13px",
-                            fontWeight: "bold",
-                            color: "#166534",
-                          }}
-                        >
-                          🟢 नया Staff IN दर्ज करें (Manual Duty IN):
-                        </div>
-                        <div
-                          style={{
+                            marginBottom: "10px",
                             display: "flex",
-                            gap: "8px",
+                            gap: "6px",
                             flexWrap: "wrap",
                           }}
                         >
-                          <input
-                            type="tel"
-                            maxLength="10"
-                            placeholder="स्टाफ मोबाइल नं. (10 अंक)"
-                            value={manualInPhone}
-                            onChange={(e) => setManualInPhone(e.target.value)}
-                            style={{
-                              ...inputStyle,
-                              flex: 1,
-                              minWidth: "140px",
-                              fontSize: "13px",
-                              padding: "8px 10px",
-                            }}
-                            required
-                          />
-                          <input
-                            type="text"
-                            placeholder="स्टाफ का नाम (वैकल्पिक)"
-                            value={manualInName}
-                            onChange={(e) => setManualInName(e.target.value)}
-                            style={{
-                              ...inputStyle,
-                              flex: 1,
-                              minWidth: "140px",
-                              fontSize: "13px",
-                              padding: "8px 10px",
-                            }}
-                          />
-                          <button
-                            type="submit"
-                            style={{
-                              padding: "8px 14px",
-                              background: "#166534",
-                              color: "#fff",
-                              border: "none",
-                              borderRadius: "6px",
-                              fontWeight: "bold",
-                              fontSize: "13px",
-                              cursor: "pointer",
-                            }}
-                          >
-                            🟢 Staff IN करें
-                          </button>
-                        </div>
-                      </form>
-
-                      <div
-                        style={{
-                          background: "#fffbeb",
-                          border: "1.5px solid #fcd34d",
-                          borderRadius: "8px",
-                          padding: "12px",
-                          marginBottom: "16px",
-                        }}
-                      >
-                        <div
-                          style={{
-                            fontSize: "13px",
-                            fontWeight: "bold",
-                            color: "#b45309",
-                            marginBottom: "8px",
-                          }}
-                        >
-                          ⚠️ जिनका Log Out बाकी है ({pendingLogoutRecords.length} Staff):
-                        </div>
-
-                        {pendingLogoutRecords.length === 0 ? (
-                          <div style={{ fontSize: "12px", color: "#64748b" }}>
-                            सभी स्टाफ का Log Out हो चुका है। कोई बाकी नहीं है।
-                          </div>
-                        ) : (
-                          pendingLogoutRecords.map((rec) => (
-                            <div
-                              key={rec.docId}
-                              style={{
-                                background: "#ffffff",
-                                border: "1px solid #fde68a",
-                                borderRadius: "6px",
-                                padding: "10px",
-                                marginBottom: "8px",
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                flexWrap: "wrap",
-                                gap: "8px",
-                              }}
-                            >
-                              <div style={{ fontSize: "12px" }}>
-                                <strong
-                                  style={{ fontSize: "13px", color: "#0f172a" }}
-                                >
-                                  {rec.staffName} ({rec.staffPhone})
-                                </strong>
-                                <div
-                                  style={{
-                                    color: "#475569",
-                                    marginTop: "2px",
-                                  }}
-                                >
-                                  📅 तारीख: <strong>{rec.dateKey}</strong> | 🟢
-                                  IN: <strong>{formatTime12(rec.inTime)}</strong>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleAdminMarkStaffOut(rec)}
-                                style={{
-                                  padding: "7px 14px",
-                                  background: "#dc2626",
-                                  color: "#fff",
-                                  border: "none",
-                                  borderRadius: "6px",
-                                  fontWeight: "bold",
-                                  fontSize: "12px",
-                                  cursor: "pointer",
-                                }}
-                              >
-                                🔴 Log Out करें (OUT)
-                              </button>
-                            </div>
-                          ))
-                        )}
-                      </div>
-
-                      <div
-                        style={{
-                          fontSize: "13px",
-                          fontWeight: "bold",
-                          color: "#334155",
-                          marginBottom: "8px",
-                        }}
-                      >
-                        📋 हाल के Staff IN / OUT रिकॉर्ड्स:
-                      </div>
-                      {attendanceRecords.length === 0 ? (
-                        <p style={{ color: "#64748b", fontSize: "12px" }}>
-                          कोई IN/OUT रिकॉर्ड उपलब्ध नहीं है।
-                        </p>
-                      ) : (
-                        [...attendanceRecords]
-                          .sort((a, b) => (b.inTime || 0) - (a.inTime || 0))
-                          .slice(0, 15)
-                          .map((rec) => (
-                            <div
-                              key={rec.docId}
-                              style={{
-                                border: "1px solid #cbd5e1",
-                                borderRadius: "6px",
-                                padding: "8px 10px",
-                                marginBottom: "6px",
-                                background: rec.outTime ? "#f8fafc" : "#f0fdf4",
-                                fontSize: "12px",
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                flexWrap: "wrap",
-                                gap: "6px",
-                              }}
-                            >
-                              <div>
-                                <strong>{rec.staffName}</strong> ({rec.dateKey})
-                                <div style={{ color: "#475569" }}>
-                                  IN: <strong>{formatTime12(rec.inTime)}</strong>{" "}
-                                  | OUT:{" "}
-                                  <strong>
-                                    {rec.outTime
-                                      ? formatTime12(rec.outTime)
-                                      : "Active"}
-                                  </strong>
-                                </div>
-                              </div>
-                              <div style={{ fontWeight: "bold" }}>
-                                {calcWorkDuration(rec.inTime, rec.outTime)}
-                              </div>
-                            </div>
-                          ))
-                      )}
-                    </div>
-                  )}
-
-                  {/* HIERARCHICAL ATTENDANCE & GPS ROUTE TRACKING */}
-                  {adminMainTab === "attendance" && (
-                    <div>
-                      <h4 style={{ margin: "0 0 10px 0", fontSize: "14px" }}>
-                        📅 स्टाफ अटेंडेंस व लाइव GPS रूट ट्रैकिंग
-                      </h4>
-
-                      {!attSelectedYear && (
-                        <div>
-                          <div
-                            style={{
-                              fontSize: "12px",
-                              color: "#475569",
-                              marginBottom: "8px",
-                            }}
-                          >
-                            वर्ष चुनें (Select Year):
-                          </div>
-                          {availableYears.map((yr) => (
-                            <div
-                              key={yr}
-                              onClick={() => setAttSelectedYear(yr)}
-                              style={{
-                                border: "1px solid #cbd5e1",
-                                padding: "12px",
-                                borderRadius: "6px",
-                                marginBottom: "8px",
-                                background: "#f8fafc",
-                                cursor: "pointer",
-                                fontWeight: "bold",
-                                display: "flex",
-                                justifyContent: "space-between",
-                              }}
-                            >
-                              <span>📆 वर्ष {yr}</span>
-                              <span>→</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {attSelectedYear && !attSelectedMonth && (
-                        <div>
                           <button
                             type="button"
-                            onClick={() => setAttSelectedYear(null)}
+                            onClick={() => {
+                              setAttSelectedYear(null);
+                              setAttSelectedMonth(null);
+                              setAttSelectedStaffPhone(null);
+                            }}
                             style={{
-                              marginBottom: "10px",
                               padding: "5px 10px",
-                              background: "#64748b",
-                              color: "#fff",
+                              background: "#e2e8f0",
+                              color: "#0f172a",
                               border: "none",
                               borderRadius: "4px",
                               fontSize: "12px",
                               cursor: "pointer",
                             }}
                           >
-                            ← वर्ष ({attSelectedYear}) बदलें
+                            वर्ष ({attSelectedYear})
                           </button>
+                          {attSelectedMonth !== null && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAttSelectedMonth(null);
+                                setAttSelectedStaffPhone(null);
+                              }}
+                              style={{
+                                padding: "5px 10px",
+                                background: "#e2e8f0",
+                                color: "#0f172a",
+                                border: "none",
+                                borderRadius: "4px",
+                                fontSize: "12px",
+                                cursor: "pointer",
+                              }}
+                            >
+                              महीना (
+                              {
+                                HINDI_MONTHS[
+                                  parseInt(attSelectedMonth, 10) - 1
+                                ]
+                              }
+                              )
+                            </button>
+                          )}
+                          {attSelectedStaffPhone !== null && (
+                            <button
+                              type="button"
+                              onClick={() => setAttSelectedStaffPhone(null)}
+                              style={{
+                                padding: "5px 10px",
+                                background: "#ddd6fe",
+                                color: "#4c1d95",
+                                border: "none",
+                                borderRadius: "4px",
+                                fontSize: "12px",
+                                fontWeight: "bold",
+                                cursor: "pointer",
+                              }}
+                            >
+                              स्टाफ ({attSelectedStaffPhone})
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {attSelectedYear === null && (
+                        <div>
                           <div
                             style={{
                               fontSize: "12px",
-                              color: "#475569",
+                              color: "#64748b",
                               marginBottom: "8px",
                             }}
                           >
-                            वर्ष {attSelectedYear} का महीना चुनें (Select Month):
+                            वर्ष चुनें:
                           </div>
-                          <div
-                            style={{
-                              display: "grid",
-                              gridTemplateColumns: "1fr 1fr",
-                              gap: "8px",
-                            }}
-                          >
-                            {HINDI_MONTHS.map((mName, idx) => {
+                          {availableYears.map((yr) => {
+                            const count = attendanceRecords.filter(
+                              (r) => r.year === yr
+                            ).length;
+                            return (
+                              <div
+                                key={yr}
+                                onClick={() => setAttSelectedYear(yr)}
+                                style={{
+                                  border: "1px solid #cbd5e1",
+                                  padding: "12px",
+                                  borderRadius: "6px",
+                                  marginBottom: "8px",
+                                  background: "#f8fafc",
+                                  cursor: "pointer",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                }}
+                              >
+                                <span>
+                                  📁 <strong>वर्ष {yr}</strong>
+                                </span>
+                                <span
+                                  style={{
+                                    background: "#7c3aed",
+                                    color: "#fff",
+                                    padding: "2px 8px",
+                                    borderRadius: "10px",
+                                    fontSize: "11px",
+                                  }}
+                                >
+                                  {count} रिकॉर्ड्स
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {attSelectedYear !== null &&
+                        attSelectedMonth === null && (
+                          <div>
+                            <div
+                              style={{
+                                fontSize: "12px",
+                                color: "#64748b",
+                                marginBottom: "8px",
+                              }}
+                            >
+                              वर्ष {attSelectedYear} का महीना चुनें:
+                            </div>
+                            {HINDI_MONTHS.map((mLabel, idx) => {
                               const mCode = String(idx + 1).padStart(2, "0");
                               const count = attendanceRecords.filter(
                                 (r) =>
@@ -7871,160 +8370,124 @@ export default function App() {
                                   onClick={() => setAttSelectedMonth(mCode)}
                                   style={{
                                     border: "1px solid #cbd5e1",
-                                    padding: "10px",
+                                    padding: "10px 12px",
                                     borderRadius: "6px",
+                                    marginBottom: "6px",
                                     background:
-                                      count > 0 ? "#f0fdf4" : "#f8fafc",
+                                      count > 0 ? "#f5f3ff" : "#ffffff",
                                     cursor: "pointer",
-                                    fontSize: "12px",
-                                    fontWeight: "bold",
+                                    display: "flex",
+                                    justifyContent: "space-between",
                                   }}
                                 >
-                                  <div>🗓️ {mName}</div>
-                                  <div
+                                  <span>
+                                    📂 <strong>{mLabel}</strong>
+                                  </span>
+                                  <span
                                     style={{
+                                      background:
+                                        count > 0 ? "#7c3aed" : "#cbd5e1",
+                                      color: "#fff",
+                                      padding: "2px 8px",
+                                      borderRadius: "10px",
                                       fontSize: "11px",
-                                      color: "#166534",
-                                      marginTop: "4px",
                                     }}
                                   >
-                                    {count} दिन रिकॉर्ड
-                                  </div>
+                                    {count} दिन
+                                  </span>
                                 </div>
                               );
                             })}
                           </div>
-                        </div>
-                      )}
+                        )}
 
-                      {attSelectedYear &&
-                        attSelectedMonth &&
-                        !attSelectedStaffPhone && (
+                      {attSelectedYear !== null &&
+                        attSelectedMonth !== null &&
+                        attSelectedStaffPhone === null && (
                           <div>
-                            <button
-                              type="button"
-                              onClick={() => setAttSelectedMonth(null)}
+                            <div
                               style={{
-                                marginBottom: "10px",
-                                padding: "5px 10px",
-                                background: "#64748b",
-                                color: "#fff",
-                                border: "none",
-                                borderRadius: "4px",
                                 fontSize: "12px",
-                                cursor: "pointer",
+                                color: "#64748b",
+                                marginBottom: "8px",
                               }}
                             >
-                              ← महीना बदलें (
-                              {
-                                HINDI_MONTHS[
-                                  parseInt(attSelectedMonth, 10) - 1
-                                ]
-                              }
-                              )
-                            </button>
-
+                              स्टाफ फोल्डर चुनें:
+                            </div>
                             {(() => {
-                              const monthRecs = attendanceRecords.filter(
+                              const monthRecords = attendanceRecords.filter(
                                 (r) =>
                                   r.year === attSelectedYear &&
                                   r.month === attSelectedMonth
                               );
-                              const staffMap = {};
-                              monthRecs.forEach((r) => {
-                                if (!staffMap[r.staffPhone]) {
-                                  staffMap[r.staffPhone] = {
-                                    phone: r.staffPhone,
-                                    name:
-                                      r.staffName || `Staff (${r.staffPhone})`,
-                                    days: 0,
-                                  };
-                                }
-                                staffMap[r.staffPhone].days += 1;
-                              });
+                              const groupedByStaff = monthRecords.reduce(
+                                (acc, rec) => {
+                                  const key = rec.staffPhone || "unknown";
+                                  if (!acc[key]) {
+                                    acc[key] = {
+                                      phone: key,
+                                      name: rec.staffName || key,
+                                      days: [],
+                                    };
+                                  }
+                                  acc[key].days.push(rec);
+                                  return acc;
+                                },
+                                {}
+                              );
 
-                              const staffList = Object.values(staffMap);
-                              if (staffList.length === 0) {
+                              const staffKeys = Object.keys(groupedByStaff);
+                              if (staffKeys.length === 0) {
                                 return (
-                                  <p
-                                    style={{
-                                      color: "#64748b",
-                                      fontSize: "13px",
-                                    }}
-                                  >
-                                    इस महीने में किसी स्टाफ की अटेंडेंस दर्ज नहीं है।
+                                  <p style={{ color: "#64748b", fontSize: "13px" }}>
+                                    इस महीने में कोई अटेंडेंस रिकॉर्ड नहीं मिला।
                                   </p>
                                 );
                               }
 
-                              return staffList.map((st) => (
-                                <div
-                                  key={st.phone}
-                                  onClick={() =>
-                                    setAttSelectedStaffPhone(st.phone)
-                                  }
-                                  style={{
-                                    border: "1px solid #86efac",
-                                    padding: "12px",
-                                    borderRadius: "6px",
-                                    marginBottom: "8px",
-                                    background: "#f0fdf4",
-                                    cursor: "pointer",
-                                    display: "flex",
-                                    justifyContent: "space-between",
-                                    alignItems: "center",
-                                  }}
-                                >
-                                  <div>
-                                    👷 <strong>{st.name}</strong>
-                                    <div
-                                      style={{
-                                        fontSize: "11px",
-                                        color: "#475569",
-                                      }}
-                                    >
-                                      मोबाइल: {st.phone}
-                                    </div>
-                                  </div>
-                                  <span
+                              return staffKeys.map((sKey) => {
+                                const info = groupedByStaff[sKey];
+                                return (
+                                  <div
+                                    key={sKey}
+                                    onClick={() => setAttSelectedStaffPhone(sKey)}
                                     style={{
-                                      background: "#166534",
-                                      color: "#fff",
-                                      padding: "4px 10px",
-                                      borderRadius: "12px",
-                                      fontSize: "11px",
-                                      fontWeight: "bold",
+                                      border: "1px solid #cbd5e1",
+                                      padding: "12px",
+                                      borderRadius: "6px",
+                                      marginBottom: "8px",
+                                      background: "#f8fafc",
+                                      cursor: "pointer",
+                                      display: "flex",
+                                      justifyContent: "space-between",
+                                      alignItems: "center",
                                     }}
                                   >
-                                    {st.days} दिन Duty →
-                                  </span>
-                                </div>
-                              ));
+                                    <div>
+                                      👤 <strong>{info.name}</strong>
+                                    </div>
+                                    <span
+                                      style={{
+                                        background: "#7c3aed",
+                                        color: "#fff",
+                                        padding: "2px 8px",
+                                        borderRadius: "10px",
+                                        fontSize: "11px",
+                                      }}
+                                    >
+                                      {info.days.length} दिन उपस्थित
+                                    </span>
+                                  </div>
+                                );
+                              });
                             })()}
                           </div>
                         )}
 
-                      {attSelectedYear &&
-                        attSelectedMonth &&
-                        attSelectedStaffPhone && (
+                      {attSelectedYear !== null &&
+                        attSelectedMonth !== null &&
+                        attSelectedStaffPhone !== null && (
                           <div>
-                            <button
-                              type="button"
-                              onClick={() => setAttSelectedStaffPhone(null)}
-                              style={{
-                                marginBottom: "10px",
-                                padding: "5px 10px",
-                                background: "#64748b",
-                                color: "#fff",
-                                border: "none",
-                                borderRadius: "4px",
-                                fontSize: "12px",
-                                cursor: "pointer",
-                              }}
-                            >
-                              ← सभी स्टाफ की सूची पर वापस जाएं
-                            </button>
-
                             {attendanceRecords
                               .filter(
                                 (r) =>
@@ -8039,50 +8502,34 @@ export default function App() {
                                 const pts = Array.isArray(rec.routePoints)
                                   ? rec.routePoints
                                   : [];
-                                const firstPt = pts[0];
-                                const lastPt = pts[pts.length - 1];
-                                const mapUrl =
-                                  firstPt && lastPt
-                                    ? `https://www.google.com/maps/dir/?api=1&origin=${firstPt.lat},${firstPt.lng}&destination=${lastPt.lat},${lastPt.lng}`
-                                    : null;
-
                                 return (
                                   <div
                                     key={rec.docId}
                                     style={{
-                                      border: "1.5px solid #cbd5e1",
+                                      border: "1px solid #cbd5e1",
                                       borderRadius: "8px",
                                       padding: "12px",
-                                      marginBottom: "12px",
-                                      background: "#f8fafc",
+                                      marginBottom: "10px",
+                                      background: "#ffffff",
                                     }}
                                   >
                                     <div
                                       style={{
                                         display: "flex",
                                         justifyContent: "space-between",
-                                        alignItems: "center",
                                         borderBottom: "1px solid #e2e8f0",
                                         paddingBottom: "6px",
                                         marginBottom: "8px",
                                       }}
                                     >
-                                      <strong
-                                        style={{
-                                          color: "#1e3a8a",
-                                          fontSize: "13px",
-                                        }}
-                                      >
-                                        📅 दिनांक: {rec.dateKey}
-                                      </strong>
+                                      <strong>📅 तारीख: {rec.dateKey}</strong>
                                       <span
                                         style={{
-                                          fontSize: "11px",
-                                          background: "#dcfce7",
-                                          color: "#166534",
-                                          padding: "2px 8px",
-                                          borderRadius: "10px",
+                                          fontSize: "12px",
                                           fontWeight: "bold",
+                                          color: rec.outTime
+                                            ? "#166534"
+                                            : "#d97706",
                                         }}
                                       >
                                         {calcWorkDuration(
@@ -8094,113 +8541,110 @@ export default function App() {
 
                                     <div
                                       style={{
-                                        fontSize: "12px",
+                                        display: "flex",
+                                        justifyContent: "space-between",
+                                        fontSize: "13px",
                                         marginBottom: "8px",
                                       }}
                                     >
-                                      <div>
-                                        🟢 <strong>Duty IN:</strong>{" "}
+                                      <span>
+                                        🟢 <strong>IN:</strong>{" "}
                                         {formatTime12(rec.inTime)}
-                                      </div>
-                                      <div>
-                                        🔴 <strong>Duty OUT:</strong>{" "}
+                                      </span>
+                                      <span>
+                                        🔴 <strong>OUT:</strong>{" "}
                                         {rec.outTime
                                           ? formatTime12(rec.outTime)
-                                          : "अभी लॉगआउट नहीं (Active)"}
-                                      </div>
-                                      {!rec.outTime && (
+                                          : "अभी ड्यूटी पर (Active)"}
+                                      </span>
+                                    </div>
+
+                                    {!rec.outTime && (
+                                      <div style={{ marginBottom: "8px" }}>
                                         <button
                                           type="button"
                                           onClick={() =>
                                             handleAdminMarkStaffOut(rec)
                                           }
                                           style={{
-                                            marginTop: "6px",
-                                            padding: "5px 10px",
+                                            padding: "6px 12px",
                                             background: "#dc2626",
                                             color: "#fff",
                                             border: "none",
                                             borderRadius: "4px",
-                                            fontSize: "11px",
+                                            fontSize: "12px",
                                             fontWeight: "bold",
                                             cursor: "pointer",
                                           }}
                                         >
-                                          🔴 अभी Log Out करें (OUT)
+                                          🔴 अभी Log Out मार्क करें
                                         </button>
-                                      )}
-                                    </div>
+                                      </div>
+                                    )}
 
                                     <div
                                       style={{
-                                        background: "#fff",
-                                        border: "1px solid #e2e8f0",
-                                        borderRadius: "6px",
-                                        padding: "8px",
+                                        fontSize: "12px",
+                                        fontWeight: "bold",
+                                        color: "#334155",
+                                        marginBottom: "4px",
                                       }}
                                     >
+                                      📍 पूरे दिन का GPS रूट ({pts.length} स्टॉप):
+                                    </div>
+                                    {pts.length === 0 ? (
+                                      <div
+                                        style={{
+                                          fontSize: "12px",
+                                          color: "#64748b",
+                                        }}
+                                      >
+                                        कोई GPS पॉइंट रिकॉर्ड नहीं हुआ।
+                                      </div>
+                                    ) : (
                                       <div
                                         style={{
                                           display: "flex",
-                                          justifyContent: "space-between",
-                                          alignItems: "center",
-                                          marginBottom: "6px",
+                                          flexDirection: "column",
+                                          gap: "4px",
+                                          background: "#f8fafc",
+                                          padding: "8px",
+                                          borderRadius: "6px",
                                         }}
                                       >
-                                        <strong style={{ fontSize: "11px" }}>
-                                          📍 दिन भर का रूट (GPS Route Points:{" "}
-                                          {pts.length}):
-                                        </strong>
-                                        {mapUrl && (
-                                          <a
-                                            href={mapUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            style={{
-                                              fontSize: "11px",
-                                              color: "#0284c7",
-                                              fontWeight: "bold",
-                                            }}
-                                          >
-                                            🗺️ Google Map रूट देखें
-                                          </a>
-                                        )}
-                                      </div>
-
-                                      {pts.length === 0 ? (
-                                        <div
-                                          style={{
-                                            fontSize: "11px",
-                                            color: "#64748b",
-                                          }}
-                                        >
-                                          लोकेशन पॉइंट रिकॉर्ड नहीं हुआ।
-                                        </div>
-                                      ) : (
-                                        pts.map((pt, i) => (
+                                        {pts.map((p, idx) => (
                                           <div
-                                            key={i}
+                                            key={idx}
                                             style={{
-                                              fontSize: "11px",
-                                              padding: "4px 0",
+                                              fontSize: "12px",
                                               borderBottom:
-                                                i < pts.length - 1
-                                                  ? "1px dashed #e2e8f0"
+                                                idx < pts.length - 1
+                                                  ? "1px dashed #cbd5e1"
                                                   : "none",
+                                              paddingBottom: "4px",
                                             }}
                                           >
-                                            <strong>{pt.timeText}</strong> —{" "}
-                                            {pt.address} (
-                                            {pt.event === "IN"
-                                              ? "Duty IN"
-                                              : pt.event === "OUT"
-                                              ? "Duty OUT"
-                                              : "Route"}
-                                            )
+                                            <strong>{p.timeText}</strong> —{" "}
+                                            {p.address || "Location"}
+                                            {p.lat && p.lng && (
+                                              <>
+                                                {" "}
+                                                (
+                                                <a
+                                                  href={`https://maps.google.com/?q=${p.lat},${p.lng}`}
+                                                  target="_blank"
+                                                  rel="noreferrer"
+                                                  style={{ color: "#2563eb" }}
+                                                >
+                                                  Map देखें
+                                                </a>
+                                                )
+                                              </>
+                                            )}
                                           </div>
-                                        ))
-                                      )}
-                                    </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -8209,58 +8653,23 @@ export default function App() {
                     </div>
                   )}
 
-                  {adminMainTab === "logins" && (
-                    <div>
-                      <h4 style={{ margin: "0 0 10px 0", fontSize: "14px" }}>
-                        यूज़र लॉगिन हिस्ट्री (Login History):
-                      </h4>
-                      {loginLogs.length === 0 ? (
-                        <p style={{ color: "#64748b", fontSize: "13px" }}>
-                          अभी तक कोई लॉगिन रिकॉर्ड नहीं है।
-                        </p>
-                      ) : (
-                        loginLogs.map((log, index) => (
-                          <div
-                            key={index}
-                            style={{
-                              border: "1px solid #cbd5e1",
-                              padding: "10px",
-                              borderRadius: "6px",
-                              marginBottom: "8px",
-                              background: "#f8fafc",
-                              fontSize: "13px",
-                            }}
-                          >
-                            <strong>
-                              {log.name} ({log.role.toUpperCase()})
-                            </strong>{" "}
-                            — कुल लॉगिन: {log.loginCount} बार
-                            <div style={{ fontSize: "11px", color: "#64748b" }}>
-                              आखिरी लॉगिन: {log.lastLoginText}
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-
-                  {adminMainTab === "staffList" && (
+                  {adminMainTab === "staffInOut" && (
                     <div>
                       <h4
                         style={{
                           margin: "0 0 10px 0",
-                          fontSize: "15px",
-                          color: "#0f766e",
+                          fontSize: "14px",
+                          color: "#b45309",
                         }}
                       >
-                        👷 रजिस्टर्ड स्टाफ लिस्ट (Registered Staff Whitelist)
+                        ⏱️ स्टाफ Duty IN / OUT प्रबंधन
                       </h4>
 
                       <form
-                        onSubmit={handleAddRegisteredStaff}
+                        onSubmit={handleAdminMarkStaffIn}
                         style={{
-                          background: "#f0fdfa",
-                          border: "1.5px solid #5eead4",
+                          background: "#fffbeb",
+                          border: "1px solid #fcd34d",
                           borderRadius: "8px",
                           padding: "12px",
                           marginBottom: "14px",
@@ -8273,76 +8682,68 @@ export default function App() {
                           style={{
                             fontSize: "13px",
                             fontWeight: "bold",
-                            color: "#0f766e",
+                            color: "#92400e",
                           }}
                         >
-                          ➕ नया स्टाफ जोड़ें (Add New Staff):
+                          🟢 स्टाफ Duty IN दर्ज करें (Manual Check-In):
                         </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            gap: "8px",
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <input
-                            type="text"
-                            placeholder="स्टाफ का पूरा नाम"
-                            value={newStaffName}
-                            onChange={(e) => setNewStaffName(e.target.value)}
-                            style={{
-                              ...inputStyle,
-                              flex: 1,
-                              minWidth: "150px",
-                              fontSize: "13px",
-                              padding: "8px 10px",
-                            }}
-                            required
-                          />
+                        <div style={{ display: "flex", gap: "8px" }}>
                           <input
                             type="tel"
                             maxLength="10"
                             placeholder="10 अंकों का मोबाइल नंबर"
-                            value={newStaffPhone}
-                            onChange={(e) => setNewStaffPhone(e.target.value)}
-                            style={{
-                              ...inputStyle,
-                              flex: 1,
-                              minWidth: "150px",
-                              fontSize: "13px",
-                              padding: "8px 10px",
-                            }}
+                            value={manualInPhone}
+                            onChange={(e) => setManualInPhone(e.target.value)}
+                            style={{ ...inputStyle, flex: 1 }}
                             required
                           />
-                          <button
-                            type="submit"
-                            style={{
-                              padding: "8px 16px",
-                              background: "#0f766e",
-                              color: "#fff",
-                              border: "none",
-                              borderRadius: "6px",
-                              fontWeight: "bold",
-                              fontSize: "13px",
-                              cursor: "pointer",
-                            }}
-                          >
-                            + Add Staff
-                          </button>
+                          <input
+                            type="text"
+                            placeholder="स्टाफ का नाम (वैकल्पिक)"
+                            value={manualInName}
+                            onChange={(e) => setManualInName(e.target.value)}
+                            style={{ ...inputStyle, flex: 1 }}
+                          />
                         </div>
+                        <button
+                          type="submit"
+                          style={{
+                            padding: "9px",
+                            background: "#166534",
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "6px",
+                            fontWeight: "bold",
+                            fontSize: "13px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          🟢 Duty IN सेव करें
+                        </button>
                       </form>
 
-                      {registeredStaff.length === 0 ? (
+                      <div
+                        style={{
+                          fontSize: "13px",
+                          fontWeight: "bold",
+                          color: "#334155",
+                          marginBottom: "8px",
+                        }}
+                      >
+                        🔴 जिन स्टाफ का Log Out पेंडिंग है ({pendingLogoutRecords.length}):
+                      </div>
+
+                      {pendingLogoutRecords.length === 0 ? (
                         <p style={{ color: "#64748b", fontSize: "13px" }}>
-                          अभी तक कोई स्टाफ लिस्ट में नहीं जोड़ा गया है।
+                          कोई स्टाफ अभी Log Out के लिए पेंडिंग नहीं है।
                         </p>
                       ) : (
-                        registeredStaff.map((st) => (
+                        pendingLogoutRecords.map((rec) => (
                           <div
-                            key={st.phone}
+                            key={rec.docId}
                             style={{
                               border: "1px solid #cbd5e1",
-                              borderRadius: "6px",
+                              borderRadius: "8px",
                               padding: "10px 12px",
                               marginBottom: "8px",
                               background: "#f8fafc",
@@ -8352,44 +8753,385 @@ export default function App() {
                               gap: "8px",
                             }}
                           >
-                            <div style={{ fontSize: "13px" }}>
-                              <strong>👷 {st.name}</strong> —{" "}
-                              <span style={{ color: "#0f766e", fontWeight: "bold" }}>
-                                {st.phone}
-                              </span>
-                              {st.addedAt && (
-                                <div
-                                  style={{
-                                    fontSize: "11px",
-                                    color: "#64748b",
-                                    marginTop: "2px",
-                                  }}
-                                >
-                                  जोड़ा गया: {st.addedAt}
-                                </div>
-                              )}
+                            <div>
+                              <div
+                                style={{ fontSize: "13px", fontWeight: "bold" }}
+                              >
+                                👤 {rec.staffName}
+                              </div>
+                              <div
+                                style={{ fontSize: "12px", color: "#475569" }}
+                              >
+                                📅 {rec.dateKey} | 🟢 IN:{" "}
+                                {formatTime12(rec.inTime)} |{" "}
+                                {calcWorkDuration(rec.inTime, null)}
+                              </div>
                             </div>
                             <button
                               type="button"
-                              onClick={() =>
-                                handleDeleteRegisteredStaff(st.phone, st.name)
-                              }
+                              onClick={() => handleAdminMarkStaffOut(rec)}
                               style={{
-                                padding: "6px 12px",
+                                padding: "8px 12px",
                                 background: "#dc2626",
                                 color: "#fff",
                                 border: "none",
-                                borderRadius: "5px",
+                                borderRadius: "6px",
                                 fontSize: "12px",
                                 fontWeight: "bold",
                                 cursor: "pointer",
+                                whiteSpace: "nowrap",
                               }}
                             >
-                              🗑️ Remove
+                              🔴 Log Out करें
                             </button>
                           </div>
                         ))
                       )}
+                    </div>
+                  )}
+
+                  {adminMainTab === "logins" && (
+                    <div>
+                      <h4 style={{ margin: "0 0 10px 0", fontSize: "13px" }}>
+                        यूज़र लॉगिन ट्रैकिंग (कुल {loginLogs.length} रिकॉर्ड्स):
+                      </h4>
+                      {loginLogs.length === 0 ? (
+                        <p style={{ color: "#64748b", fontSize: "13px" }}>
+                          अभी तक किसी यूज़र ने लॉगिन नहीं किया है।
+                        </p>
+                      ) : (
+                        loginLogs.map((log, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              border: "1px solid #cbd5e1",
+                              padding: "10px",
+                              borderRadius: "6px",
+                              marginBottom: "8px",
+                              background: "#f8fafc",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                            }}
+                          >
+                            <div>
+                              <div
+                                style={{ fontSize: "13px", fontWeight: "bold" }}
+                              >
+                                {log.name}
+                              </div>
+                              <div
+                                style={{ fontSize: "11px", color: "#64748b" }}
+                              >
+                                अंतिम लॉगिन: {log.lastLoginText}
+                              </div>
+                            </div>
+                            <span
+                              style={{
+                                background: "#2563eb",
+                                color: "#fff",
+                                padding: "4px 10px",
+                                borderRadius: "12px",
+                                fontSize: "12px",
+                                fontWeight: "bold",
+                              }}
+                            >
+                              {log.loginCount} बार
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {adminMainTab === "staffList" && (
+                    <div>
+                      <h4
+                        style={{
+                          margin: "0 0 10px 0",
+                          fontSize: "14px",
+                          color: "#0f766e",
+                        }}
+                      >
+                        👷 अधिकृत स्टाफ लिस्ट &amp; Assigned Products
+                      </h4>
+
+                      <form
+                        onSubmit={handleAddRegisteredStaff}
+                        style={{
+                          background: "#f0fdfa",
+                          border: "1px solid #99f6e4",
+                          borderRadius: "8px",
+                          padding: "12px",
+                          marginBottom: "14px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "8px",
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: "13px",
+                            fontWeight: "bold",
+                            color: "#115e59",
+                          }}
+                        >
+                          ➕ नया स्टाफ नंबर व नाम जोड़ें:
+                        </div>
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          <input
+                            type="text"
+                            placeholder="स्टाफ का नाम"
+                            value={newStaffName}
+                            onChange={(e) => setNewStaffName(e.target.value)}
+                            style={{ ...inputStyle, flex: 1 }}
+                            required
+                          />
+                          <input
+                            type="tel"
+                            maxLength="10"
+                            placeholder="10 अंकों का मोबाइल नंबर"
+                            value={newStaffPhone}
+                            onChange={(e) => setNewStaffPhone(e.target.value)}
+                            style={{ ...inputStyle, flex: 1 }}
+                            required
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          style={{
+                            padding: "10px",
+                            background: "#0f766e",
+                            color: "#fff",
+                            border: "none",
+                            borderRadius: "6px",
+                            fontWeight: "bold",
+                            fontSize: "13px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ✅ स्टाफ लिस्ट में जोड़ें
+                        </button>
+                      </form>
+
+                      {registeredStaff.length === 0 ? (
+                        <p style={{ color: "#64748b", fontSize: "13px" }}>
+                          अभी स्टाफ लिस्ट खाली है। ऊपर से स्टाफ नंबर जोड़ें।
+                        </p>
+                      ) : (
+                        registeredStaff.map((st) => {
+                          const assignedList = Array.isArray(st.assignedProducts)
+                            ? st.assignedProducts
+                            : [];
+                          return (
+                            <div
+                              key={st.phone}
+                              style={{
+                                border: "1px solid #cbd5e1",
+                                borderRadius: "8px",
+                                padding: "10px 12px",
+                                marginBottom: "8px",
+                                background: "#f8fafc",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: "8px",
+                              }}
+                            >
+                              <div>
+                                <div
+                                  style={{
+                                    fontSize: "13px",
+                                    fontWeight: "bold",
+                                  }}
+                                >
+                                  👷 {st.name}
+                                </div>
+                                <div
+                                  style={{ fontSize: "12px", color: "#475569" }}
+                                >
+                                  📱 {st.phone} | जोड़ा गया: {st.addedAt || "-"}
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: "11px",
+                                    color: "#0f766e",
+                                    marginTop: "3px",
+                                    fontWeight: "bold",
+                                  }}
+                                >
+                                  {assignedList.length > 0
+                                    ? `📦 ${assignedList.length} Products: ${assignedList.join(
+                                        ", "
+                                      )}`
+                                    : "📦 सभी Products (No Filter)"}
+                                </div>
+                              </div>
+                              <div style={{ display: "flex", gap: "6px" }}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingStaffProducts({
+                                      phone: st.phone,
+                                      name: st.name,
+                                      assignedProducts: assignedList,
+                                    })
+                                  }
+                                  style={{
+                                    padding: "6px 10px",
+                                    background: "#0284c7",
+                                    color: "#fff",
+                                    border: "none",
+                                    borderRadius: "4px",
+                                    fontSize: "12px",
+                                    fontWeight: "bold",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  📦 Products
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDeleteRegisteredStaff(st.phone, st.name)
+                                  }
+                                  style={{
+                                    padding: "6px 10px",
+                                    background: "#dc2626",
+                                    color: "#fff",
+                                    border: "none",
+                                    borderRadius: "4px",
+                                    fontSize: "12px",
+                                    fontWeight: "bold",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  हटाएं
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+
+                  {adminMainTab === "instagramAlert" && (
+                    <div>
+                      <h4
+                        style={{
+                          margin: "0 0 8px 0",
+                          fontSize: "14px",
+                          color: "#be185d",
+                        }}
+                      >
+                        📲 Instagram नोटिस अलर्ट (Online Complaint, Pending &amp; Completed)
+                      </h4>
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#475569",
+                          margin: "0 0 10px 0",
+                        }}
+                      >
+                        जब भी कोई कस्टमर ऑनलाइन शिकायत दर्ज करे या स्टाफ किसी जॉब को Pending या Completed मार्क करे, तो Telegram के साथ-साथ यहाँ दिया गया Instagram Webhook / Automation URL भी अपने आप नोटिस भेजेगा।
+                      </p>
+
+                      <div
+                        style={{
+                          background: "#fdf2f8",
+                          border: "1px solid #fbcfe8",
+                          borderRadius: "8px",
+                          padding: "12px",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "10px",
+                        }}
+                      >
+                        <label
+                          style={{
+                            fontSize: "12px",
+                            fontWeight: "bold",
+                            color: "#9d174d",
+                          }}
+                        >
+                          Instagram Webhook / Make / Zapier / n8n URL:
+                        </label>
+                        <input
+                          type="url"
+                          placeholder="https://hook.eu2.make.com/..."
+                          value={instaWebhookInput}
+                          onChange={(e) => setInstaWebhookInput(e.target.value)}
+                          style={inputStyle}
+                        />
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const trimmed = instaWebhookInput.trim();
+                              localStorage.setItem(
+                                "hrs_instagram_webhook_url",
+                                trimmed
+                              );
+                              alert(
+                                trimmed
+                                  ? "✅ Instagram Webhook URL सेव हो गया!"
+                                  : "ℹ️ Instagram Webhook URL हटा दिया गया।"
+                              );
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: "10px",
+                              background: "#be185d",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "6px",
+                              fontWeight: "bold",
+                              fontSize: "13px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            💾 सेटिंग सेव करें
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const trimmed = instaWebhookInput.trim();
+                              if (!trimmed) {
+                                alert("पहले Instagram Webhook URL दर्ज करें!");
+                                return;
+                              }
+                              sendInstagramNotice(
+                                "Test Notice",
+                                {
+                                  jobSheetNo: "TEST-001",
+                                  customerName: "Test Customer",
+                                  customerPhone: "9999999999",
+                                  product: "Split AC",
+                                  customerAddress: "Prayagraj",
+                                  status: "Pending",
+                                  pendingBy: "Test Staff",
+                                },
+                                "Admin Test",
+                                trimmed
+                              );
+                              alert("📤 टेस्ट Instagram नोटिस भेजा गया!");
+                            }}
+                            style={{
+                              padding: "10px 14px",
+                              background: "#0284c7",
+                              color: "#fff",
+                              border: "none",
+                              borderRadius: "6px",
+                              fontWeight: "bold",
+                              fontSize: "13px",
+                              cursor: "pointer",
+                            }}
+                          >
+                            📤 Test भेजें
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
