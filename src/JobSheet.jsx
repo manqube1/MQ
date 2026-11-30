@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import "./JobSheet.css";
+import { HandleAiPhotoChange } from "./HandleAiPhotoChange";
 
 const TELEGRAM_BOT_TOKEN = import.meta.env.VITE_TELEGRAM_BOT_TOKEN || "";
 const TELEGRAM_CHAT_ID = import.meta.env.VITE_TELEGRAM_CHAT_ID || "5603316430";
-const MASTER_STORAGE_KEY = "mq_jobsheet_master_v1";
+const MASTER_STORAGE_KEY = "mq_jobsheet_master_v2";
 
 const initialRows = Array.from({ length: 5 }, () => ({
   fault: "",
@@ -13,12 +14,13 @@ const initialRows = Array.from({ length: 5 }, () => ({
 
 const initialFormData = {
   staffName: "",
+  amc: "NO",
+  uniqueId: "",
+  mobile: "",
   customerName: "",
   address: "",
-  mobile: "",
   jobNo: "",
   billNo: "",
-  amc: "NO",
   dateIn: "",
   dateOut: "",
   product: "",
@@ -28,6 +30,10 @@ const initialFormData = {
   outdoorSerial: "",
   compressorModel: "",
   compressorSerial: "",
+  indoorMotorModel: "",
+  indoorMotorSerial: "",
+  outdoorMotorModel: "",
+  outdoorMotorSerial: "",
   filterClean: "",
   standType: "",
   swingFlapper: "",
@@ -36,10 +42,6 @@ const initialFormData = {
   servicing: "NO",
   suctionPressure: "",
   dischargePressure: "",
-  indoorMotorModel: "",
-  indoorMotorSerial: "",
-  outdoorMotorModel: "",
-  outdoorMotorSerial: "",
   voltageR: "",
   voltageY: "",
   voltageB: "",
@@ -57,21 +59,36 @@ const initialFormData = {
   signDate: "",
 };
 
+const MASTER_FIELDS = [
+  "product",
+  "indoorModel",
+  "indoorSerial",
+  "outdoorModel",
+  "outdoorSerial",
+  "compressorModel",
+  "compressorSerial",
+  "indoorMotorModel",
+  "indoorMotorSerial",
+  "outdoorMotorModel",
+  "outdoorMotorSerial",
+  "standType",
+  "drainSize",
+  "copperPipeSize",
+  "wireSizeCore",
+];
+
+function normalizeKey(str = "") {
+  return String(str).trim().toLowerCase().replace(/\s+/g, "");
+}
+
 function normalizeAddressDot(rawAddress = "") {
-  return rawAddress
+  return String(rawAddress)
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "")
     .replace(/\//g, ".")
     .replace(/\.+/g, ".")
     .replace(/^\.|\.$/g, "");
-}
-
-function buildUnitKey(customerName = "", address = "") {
-  const cust = customerName.trim().toLowerCase().replace(/\s+/g, "_");
-  const addr = normalizeAddressDot(address);
-  if (!cust || !addr) return "";
-  return `${cust}_${addr}`;
 }
 
 function loadMasters() {
@@ -86,14 +103,31 @@ function saveMasters(data) {
   localStorage.setItem(MASTER_STORAGE_KEY, JSON.stringify(data));
 }
 
+function applyMasterToForm(prev, record) {
+  if (!record) return prev;
+  const next = { ...prev };
+  if (record.customerName) next.customerName = record.customerName;
+  if (record.address) next.address = record.address;
+  if (record.mobile) next.mobile = record.mobile;
+  if (record.uniqueId) next.uniqueId = record.uniqueId;
+
+  for (const field of MASTER_FIELDS) {
+    if (record[field]) {
+      next[field] = record[field];
+    }
+  }
+  return next;
+}
+
 export default function JobSheet() {
   const [formData, setFormData] = useState(initialFormData);
   const [rows, setRows] = useState(initialRows);
   const [sendingAlert, setSendingAlert] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [masterStatusText, setMasterStatusText] = useState("");
+  const [scanningTarget, setScanningTarget] = useState("");
 
-  // टॉप सेक्शन नेविगेशन
+  // टॉप सेक्शन नेविगेशन (बाएँ और दाएँ दोनों किनारों से हमेशा 10mm दूरी)
   const [currentSecIdx, setCurrentSecIdx] = useState(0);
   const topSecRef = useRef(null);
   const unitSecRef = useRef(null);
@@ -111,41 +145,75 @@ export default function JobSheet() {
   const [isDrawing, setIsDrawing] = useState(false);
   const sigCanvasRef = useRef(null);
 
-  const unitKey = buildUnitKey(formData.customerName, formData.address);
+  const findMasterRecord = ({ uniqueId, mobile }) => {
+    const masters = loadMasters();
+    const cleanUid = normalizeKey(uniqueId);
+    const cleanMob = normalizeKey(mobile);
 
-  // Customer Name + Address से मास्टर डेटा ऑटो-फ़िल
+    if (cleanUid && masters[`uid:${cleanUid}`]) {
+      return masters[`uid:${cleanUid}`];
+    }
+    if (cleanMob && masters[`mob:${cleanMob}`]) {
+      return masters[`mob:${cleanMob}`];
+    }
+
+    const list = Object.values(masters);
+    if (cleanUid) {
+      const hit = list.find((item) => normalizeKey(item.uniqueId) === cleanUid);
+      if (hit) return hit;
+    }
+    if (cleanMob) {
+      const hit = list.find((item) => normalizeKey(item.mobile) === cleanMob);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  // AMC = YES होने पर Unique ID से मास्टर डेटा ऑटो-फ़िल
   useEffect(() => {
-    if (!unitKey) {
-      setMasterStatusText("");
+    if (formData.amc !== "YES") return;
+    const cleanUid = normalizeKey(formData.uniqueId);
+    if (!cleanUid) {
+      setMasterStatusText("AMC YES: कृपया Unique ID नंबर डालें।");
       return;
     }
-    const masters = loadMasters();
-    const master = masters[unitKey];
+    const master = findMasterRecord({ uniqueId: cleanUid });
     if (master) {
-      setFormData((prev) => ({
-        ...prev,
-        mobile: prev.mobile || master.mobile || "",
-        product: prev.product || master.product || "",
-        indoorModel: master.indoorModel || "",
-        indoorSerial: master.indoorSerial || "",
-        outdoorModel: master.outdoorModel || "",
-        outdoorSerial: master.outdoorSerial || "",
-        compressorModel: master.compressorModel || "",
-        compressorSerial: master.compressorSerial || "",
-        indoorMotorModel: master.indoorMotorModel || "",
-        indoorMotorSerial: master.indoorMotorSerial || "",
-        outdoorMotorModel: master.outdoorMotorModel || "",
-        outdoorMotorSerial: master.outdoorMotorSerial || "",
-        standType: master.standType || "",
-        drainSize: master.drainSize || "",
-        copperPipeSize: master.copperPipeSize || "",
-        wireSizeCore: master.wireSizeCore || "",
-      }));
-      setMasterStatusText(`मास्टर मिला (${unitKey}) — यूनिट व पाइप/स्टैंड ऑटो-फ़िल हुए।`);
+      setFormData((prev) => applyMasterToForm(prev, master));
+      setMasterStatusText(
+        `Unique ID (${formData.uniqueId}) से मास्टर डेटा ऑटो-फ़िल हो गया।`
+      );
     } else {
-      setMasterStatusText(`नया मास्टर Key: ${unitKey}`);
+      setMasterStatusText(`नया Unique ID: ${formData.uniqueId}`);
     }
-  }, [unitKey]);
+  }, [formData.amc, formData.uniqueId]);
+
+  // AMC = NO होने पर Mobile नंबर से पुराना रिकॉर्ड ऑटो-फ़िल
+  useEffect(() => {
+    if (formData.amc !== "NO") return;
+    const cleanMob = normalizeKey(formData.mobile);
+    if (!cleanMob) {
+      setMasterStatusText("AMC NO: कृपया कस्टमर का मोबाइल नंबर डालें।");
+      return;
+    }
+    const master = findMasterRecord({ mobile: cleanMob });
+    if (master) {
+      setFormData((prev) => applyMasterToForm(prev, master));
+      setMasterStatusText(
+        `मोबाइल (${formData.mobile}) से पुराना मास्टर डेटा ऑटो-फ़िल हो गया।`
+      );
+    } else {
+      setMasterStatusText(`नया कस्टमर मोबाइल: ${formData.mobile}`);
+    }
+  }, [formData.amc, formData.mobile]);
+
+  const handleAmcChoice = (choice) => {
+    setFormData((prev) => ({
+      ...prev,
+      amc: choice,
+      ...(choice === "YES" ? { mobile: "" } : { uniqueId: "" }),
+    }));
+  };
 
   const handleFieldChange = (e) => {
     const { name, value } = e.target;
@@ -181,56 +249,13 @@ export default function JobSheet() {
   };
 
   const handleAiPhotoChange = (e) => {
-    const file = e.target.files && e.target.files[0];
-    const target = activeAiTargetRef.current;
-    if (!file || !target) return;
-
-    // यहाँ आप अपनी AI Vision/OCR API से { model, serial } निकालकर भर सकते हैं
-    const cleanTag =
-      file.name.replace(/\.[^/.]+$/, "").toUpperCase().slice(0, 10) || "SCAN";
-    const stamp = Date.now().toString().slice(-5);
-
-    setFormData((prev) => {
-      if (target === "indoor") {
-        return {
-          ...prev,
-          indoorModel: `IN-${cleanTag}`,
-          indoorSerial: `SR-IN-${stamp}`,
-        };
-      }
-      if (target === "outdoor") {
-        return {
-          ...prev,
-          outdoorModel: `OUT-${cleanTag}`,
-          outdoorSerial: `SR-OUT-${stamp}`,
-        };
-      }
-      if (target === "compressor") {
-        return {
-          ...prev,
-          compressorModel: `CMP-${cleanTag}`,
-          compressorSerial: `SR-CMP-${stamp}`,
-        };
-      }
-      if (target === "indoorMotor") {
-        return {
-          ...prev,
-          indoorMotorModel: `IM-${cleanTag}`,
-          indoorMotorSerial: `SR-IM-${stamp}`,
-        };
-      }
-      if (target === "outdoorMotor") {
-        return {
-          ...prev,
-          outdoorMotorModel: `OM-${cleanTag}`,
-          outdoorMotorSerial: `SR-OM-${stamp}`,
-        };
-      }
-      return prev;
+    HandleAiPhotoChange({
+      event: e,
+      activeAiTargetRef,
+      setFormData,
+      setScanningTarget,
+      setStatusMessage,
     });
-
-    e.target.value = "";
-    activeAiTargetRef.current = null;
   };
 
   // सिग्नेचर कैनवास लॉजिक
@@ -291,16 +316,16 @@ export default function JobSheet() {
   };
 
   const persistMasterIfPossible = () => {
-    const normalizedAddr = normalizeAddressDot(formData.address);
-    const key = buildUnitKey(formData.customerName, normalizedAddr);
-    if (!key) return;
+    const cleanUid = normalizeKey(formData.uniqueId);
+    const cleanMob = normalizeKey(formData.mobile);
+    if (!cleanUid && !cleanMob) return;
 
     const masters = loadMasters();
-    masters[key] = {
-      unitKey: key,
-      customerName: formData.customerName.trim(),
-      address: normalizedAddr,
+    const payload = {
+      uniqueId: formData.uniqueId.trim(),
       mobile: formData.mobile.trim(),
+      customerName: formData.customerName.trim(),
+      address: normalizeAddressDot(formData.address) || formData.address.trim(),
       product: formData.product.trim(),
       indoorModel: formData.indoorModel.trim(),
       indoorSerial: formData.indoorSerial.trim(),
@@ -318,6 +343,9 @@ export default function JobSheet() {
       wireSizeCore: formData.wireSizeCore.trim(),
       updatedAt: new Date().toISOString(),
     };
+
+    if (cleanUid) masters[`uid:${cleanUid}`] = payload;
+    if (cleanMob) masters[`mob:${cleanMob}`] = payload;
     saveMasters(masters);
   };
 
@@ -355,11 +383,12 @@ export default function JobSheet() {
       "MANQUBE STAFF JOB UPDATE",
       formData.staffName ? `Staff: ${formData.staffName}` : null,
       formData.jobNo ? `Job No: ${formData.jobNo}` : null,
+      `AMC: ${formData.amc} | Servicing: ${formData.servicing}`,
+      formData.uniqueId ? `Unique ID: ${formData.uniqueId}` : null,
+      formData.mobile ? `Mobile: ${formData.mobile}` : null,
       formData.customerName ? `Customer: ${formData.customerName}` : null,
       formData.address ? `Address: ${formData.address}` : null,
-      formData.mobile ? `Mobile: ${formData.mobile}` : null,
       formData.product ? `Product: ${formData.product}` : null,
-      `AMC: ${formData.amc} | Servicing: ${formData.servicing}`,
       formData.suctionPressure || formData.dischargePressure
         ? `Pressure: Suction ${formData.suctionPressure || "-"} / Discharge ${
             formData.dischargePressure || "-"
@@ -409,6 +438,8 @@ export default function JobSheet() {
           paddingRight: "10mm",
           paddingTop: "8px",
           paddingBottom: "8px",
+          boxSizing: "border-box",
+          width: "100%",
         }}
       >
         <button
@@ -468,12 +499,70 @@ export default function JobSheet() {
 
       <div className="js-sheet">
         <div className="js-top-banner">
-          <span>JOB SHEET</span>
+          <span>NEW JOB SHEET</span>
         </div>
 
-        {/* क्रम: 1. Customer Name -> 2. Address (डॉट '.') -> 3. Mobile */}
+        {/* क्रम: 1. AMC YES/NO -> YES पर Unique ID, NO पर Mobile -> 2. Customer Name -> 3. Address */}
         <div ref={topSecRef} className="js-top-grid">
           <div className="js-customer-box">
+            <div className="js-field-row">
+              <label>AMC :-</label>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button
+                  type="button"
+                  onClick={() => handleAmcChoice("YES")}
+                  style={{
+                    padding: "6px 14px",
+                    fontWeight: 700,
+                    backgroundColor: formData.amc === "YES" ? "#137333" : "#e5e7eb",
+                    color: formData.amc === "YES" ? "#ffffff" : "#111827",
+                    border: "1px solid #9ca3af",
+                    borderRadius: "4px",
+                  }}
+                >
+                  YES
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAmcChoice("NO")}
+                  style={{
+                    padding: "6px 14px",
+                    fontWeight: 700,
+                    backgroundColor: formData.amc === "NO" ? "#1e40af" : "#e5e7eb",
+                    color: formData.amc === "NO" ? "#ffffff" : "#111827",
+                    border: "1px solid #9ca3af",
+                    borderRadius: "4px",
+                  }}
+                >
+                  NO
+                </button>
+              </div>
+            </div>
+
+            {formData.amc === "YES" ? (
+              <div className="js-field-row">
+                <label>UNIQUE ID :-</label>
+                <input
+                  type="text"
+                  name="uniqueId"
+                  placeholder="यूनिक ID नंबर डालें (मास्टर ऑटो-फ़िल होगा)"
+                  value={formData.uniqueId}
+                  onChange={handleFieldChange}
+                />
+              </div>
+            ) : (
+              <div className="js-field-row">
+                <label>MOBILE :-</label>
+                <input
+                  type="tel"
+                  name="mobile"
+                  placeholder="कस्टमर मोबाइल नंबर डालें (पुराना रिकॉर्ड भरेगा)"
+                  value={formData.mobile}
+                  onChange={handleFieldChange}
+                />
+              </div>
+            )}
+
             <div className="js-field-row">
               <label>CUSTOMER NAME :-</label>
               <input
@@ -484,6 +573,7 @@ export default function JobSheet() {
                 onChange={handleFieldChange}
               />
             </div>
+
             <div className="js-field-row js-address-row">
               <label>ADDRESS :-</label>
               <textarea
@@ -493,16 +583,19 @@ export default function JobSheet() {
                 onChange={handleFieldChange}
               />
             </div>
-            <div className="js-field-row">
-              <label>MOBILE :-</label>
-              <input
-                type="text"
-                name="mobile"
-                placeholder="AMC रिपोर्टिंग मैनेजर या कस्टमर नंबर"
-                value={formData.mobile}
-                onChange={handleFieldChange}
-              />
-            </div>
+
+            {formData.amc === "YES" && (
+              <div className="js-field-row">
+                <label>MOBILE :-</label>
+                <input
+                  type="tel"
+                  name="mobile"
+                  placeholder="AMC रिपोर्टिंग मैनेजर या कस्टमर नंबर"
+                  value={formData.mobile}
+                  onChange={handleFieldChange}
+                />
+              </div>
+            )}
           </div>
 
           <div className="js-meta-box">
@@ -523,18 +616,6 @@ export default function JobSheet() {
                 value={formData.billNo}
                 onChange={handleFieldChange}
               />
-            </div>
-            <div className="js-meta-row">
-              <span>AMC</span>
-              <select
-                name="amc"
-                value={formData.amc}
-                onChange={handleFieldChange}
-                className="js-select"
-              >
-                <option value="YES">YES</option>
-                <option value="NO">NO</option>
-              </select>
             </div>
             <div className="js-meta-row">
               <span>DATE IN</span>
@@ -566,7 +647,7 @@ export default function JobSheet() {
           </div>
         </div>
 
-        {/* Indoor / Outdoor / Compressor (मॉडल व सीरियल साथ-साथ + नीचे AI फोटो बटन) */}
+        {/* Indoor / Outdoor / Compressor (मॉडल व सीरियल एक ही पॉइंट पर + नीचे AI फोटो बटन) */}
         <div ref={unitSecRef} className="js-three-col">
           <div className="js-cell-block">
             <div className="js-block-title">INDOOR</div>
@@ -591,9 +672,12 @@ export default function JobSheet() {
             <button
               type="button"
               className="js-ai-scan-btn no-print"
+              disabled={scanningTarget === "indoor"}
               onClick={() => openAiPhotoFor("indoor")}
             >
-              📷 AI फोटो स्कैन (Indoor)
+              {scanningTarget === "indoor"
+                ? "AI पढ़ रहा है..."
+                : "📷 AI फोटो स्कैन (Indoor)"}
             </button>
           </div>
 
@@ -620,9 +704,12 @@ export default function JobSheet() {
             <button
               type="button"
               className="js-ai-scan-btn no-print"
+              disabled={scanningTarget === "outdoor"}
               onClick={() => openAiPhotoFor("outdoor")}
             >
-              📷 AI फोटो स्कैन (Outdoor)
+              {scanningTarget === "outdoor"
+                ? "AI पढ़ रहा है..."
+                : "📷 AI फोटो स्कैन (Outdoor)"}
             </button>
           </div>
 
@@ -649,9 +736,79 @@ export default function JobSheet() {
             <button
               type="button"
               className="js-ai-scan-btn no-print"
+              disabled={scanningTarget === "compressor"}
               onClick={() => openAiPhotoFor("compressor")}
             >
-              📷 AI फोटो स्कैन (Compressor)
+              {scanningTarget === "compressor"
+                ? "AI पढ़ रहा है..."
+                : "📷 AI फोटो स्कैन (Compressor)"}
+            </button>
+          </div>
+        </div>
+
+        {/* Indoor Fan Motor व Outdoor Fan Motor (मॉडल व सीरियल एक ही पॉइंट पर + नीचे AI फोटो बटन) */}
+        <div className="js-three-col" style={{ gridTemplateColumns: "1fr 1fr" }}>
+          <div className="js-cell-block">
+            <div className="js-block-title">IN-DOOR FAN MOTOR</div>
+            <div className="js-line">
+              <span>Model:</span>
+              <input
+                type="text"
+                name="indoorMotorModel"
+                value={formData.indoorMotorModel}
+                onChange={handleFieldChange}
+              />
+            </div>
+            <div className="js-line">
+              <span>Serial:</span>
+              <input
+                type="text"
+                name="indoorMotorSerial"
+                value={formData.indoorMotorSerial}
+                onChange={handleFieldChange}
+              />
+            </div>
+            <button
+              type="button"
+              className="js-ai-scan-btn no-print"
+              disabled={scanningTarget === "indoorMotor"}
+              onClick={() => openAiPhotoFor("indoorMotor")}
+            >
+              {scanningTarget === "indoorMotor"
+                ? "AI पढ़ रहा है..."
+                : "📷 AI फोटो स्कैन (Indoor Motor)"}
+            </button>
+          </div>
+
+          <div className="js-cell-block">
+            <div className="js-block-title">OUT-DOOR FAN MOTOR</div>
+            <div className="js-line">
+              <span>Model:</span>
+              <input
+                type="text"
+                name="outdoorMotorModel"
+                value={formData.outdoorMotorModel}
+                onChange={handleFieldChange}
+              />
+            </div>
+            <div className="js-line">
+              <span>Serial:</span>
+              <input
+                type="text"
+                name="outdoorMotorSerial"
+                value={formData.outdoorMotorSerial}
+                onChange={handleFieldChange}
+              />
+            </div>
+            <button
+              type="button"
+              className="js-ai-scan-btn no-print"
+              disabled={scanningTarget === "outdoorMotor"}
+              onClick={() => openAiPhotoFor("outdoorMotor")}
+            >
+              {scanningTarget === "outdoorMotor"
+                ? "AI पढ़ रहा है..."
+                : "📷 AI फोटो स्कैन (Outdoor Motor)"}
             </button>
           </div>
         </div>
@@ -717,7 +874,7 @@ export default function JobSheet() {
           </table>
         </div>
 
-        {/* Technical Specs & Readings */}
+        {/* बाकी सब टेक्निकल व अन्य ऑप्शन */}
         <div ref={techSecRef} className="js-tech-grid">
           <div className="js-tech-cell">
             <div className="js-sub-line">
@@ -729,35 +886,6 @@ export default function JobSheet() {
                 onChange={handleFieldChange}
               />
             </div>
-          </div>
-
-          <div className="js-tech-cell">
-            <div className="js-center-label">IN-DOOR MOTOR</div>
-            <div className="js-sub-line">
-              <span>Model:</span>
-              <input
-                type="text"
-                name="indoorMotorModel"
-                value={formData.indoorMotorModel}
-                onChange={handleFieldChange}
-              />
-            </div>
-            <div className="js-sub-line">
-              <span>Serial:</span>
-              <input
-                type="text"
-                name="indoorMotorSerial"
-                value={formData.indoorMotorSerial}
-                onChange={handleFieldChange}
-              />
-            </div>
-            <button
-              type="button"
-              className="js-ai-scan-btn no-print"
-              onClick={() => openAiPhotoFor("indoorMotor")}
-            >
-              📷 AI फोटो स्कैन (Indoor Motor)
-            </button>
           </div>
 
           <div className="js-tech-cell">
@@ -782,35 +910,6 @@ export default function JobSheet() {
                 onChange={handleFieldChange}
               />
             </div>
-          </div>
-
-          <div className="js-tech-cell">
-            <div className="js-center-label">OUT-DOOR MOTOR</div>
-            <div className="js-sub-line">
-              <span>Model:</span>
-              <input
-                type="text"
-                name="outdoorMotorModel"
-                value={formData.outdoorMotorModel}
-                onChange={handleFieldChange}
-              />
-            </div>
-            <div className="js-sub-line">
-              <span>Serial:</span>
-              <input
-                type="text"
-                name="outdoorMotorSerial"
-                value={formData.outdoorMotorSerial}
-                onChange={handleFieldChange}
-              />
-            </div>
-            <button
-              type="button"
-              className="js-ai-scan-btn no-print"
-              onClick={() => openAiPhotoFor("outdoorMotor")}
-            >
-              📷 AI फोटो स्कैन (Outdoor Motor)
-            </button>
           </div>
 
           <div className="js-tech-cell">
@@ -1156,6 +1255,3 @@ export default function JobSheet() {
           </div>
         </div>
       )}
-    </div>
-  );
-}
