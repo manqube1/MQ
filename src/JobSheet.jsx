@@ -127,7 +127,7 @@ export default function JobSheet() {
   const [masterStatusText, setMasterStatusText] = useState("");
   const [scanningTarget, setScanningTarget] = useState("");
 
-  // टॉप सेक्शन नेविगेशन (बाएँ और दाएँ दोनों किनारों से हमेशा 10mm दूरी)
+  // सबसे ऊपर आगे-पीछे एरो: बाएँ और दाएँ दोनों से हमेशा 10mm दूरी
   const [currentSecIdx, setCurrentSecIdx] = useState(0);
   const topSecRef = useRef(null);
   const unitSecRef = useRef(null);
@@ -135,7 +135,7 @@ export default function JobSheet() {
   const techSecRef = useRef(null);
   const sectionRefs = [topSecRef, unitSecRef, tableSecRef, techSecRef];
 
-  // AI फ़ोटो बटन स्टेट
+  // AI फ़ोटो बटन रेफ्स
   const activeAiTargetRef = useRef(null);
   const photoInputRef = useRef(null);
 
@@ -169,7 +169,7 @@ export default function JobSheet() {
     return null;
   };
 
-  // AMC = YES होने पर Unique ID से मास्टर डेटा ऑटो-फ़िल
+  // AMC = YES होने पर Unique ID डालते ही मास्टर ऑटो-फ़िल
   useEffect(() => {
     if (formData.amc !== "YES") return;
     const cleanUid = normalizeKey(formData.uniqueId);
@@ -188,7 +188,7 @@ export default function JobSheet() {
     }
   }, [formData.amc, formData.uniqueId]);
 
-  // AMC = NO होने पर Mobile नंबर से पुराना रिकॉर्ड ऑटो-फ़िल
+  // AMC = NO होने पर Mobile नंबर डालते ही पुराना रिकॉर्ड ऑटो-फ़िल
   useEffect(() => {
     if (formData.amc !== "NO") return;
     const cleanMob = normalizeKey(formData.mobile);
@@ -514,7 +514,8 @@ export default function JobSheet() {
                   style={{
                     padding: "6px 14px",
                     fontWeight: 700,
-                    backgroundColor: formData.amc === "YES" ? "#137333" : "#e5e7eb",
+                    backgroundColor:
+                      formData.amc === "YES" ? "#137333" : "#e5e7eb",
                     color: formData.amc === "YES" ? "#ffffff" : "#111827",
                     border: "1px solid #9ca3af",
                     borderRadius: "4px",
@@ -528,7 +529,8 @@ export default function JobSheet() {
                   style={{
                     padding: "6px 14px",
                     fontWeight: 700,
-                    backgroundColor: formData.amc === "NO" ? "#1e40af" : "#e5e7eb",
+                    backgroundColor:
+                      formData.amc === "NO" ? "#1e40af" : "#e5e7eb",
                     color: formData.amc === "NO" ? "#ffffff" : "#111827",
                     border: "1px solid #9ca3af",
                     borderRadius: "4px",
@@ -1255,3 +1257,6 @@ export default function JobSheet() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
