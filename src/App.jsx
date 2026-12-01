@@ -81,8 +81,8 @@ export default function App() {
       if (data) {
         setFormData(prev => ({
           ...prev,
-          [${fieldGroup}Model]: data.model,
-          [${fieldGroup}Serial]: data.serial,
+          [fieldGroup+Model]: data.model,
+          [fieldGroup+Serial]: data.serial,
         }));
       }
       setLoading(false);
