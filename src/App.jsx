@@ -6343,8 +6343,10 @@ export default function App() {
                       <div>
                         <div
                           style={{
-                            display: "flex",
-                            justifyContent: "space-between",
+                            display: "grid",
+                            gridTemplateColumns: "56px minmax(0, 1fr) 56px",
+                            width: "100%",
+                            boxSizing: "border-box",
                             alignItems: "center",
                             background: "#ffffff",
                             border: "2px solid #cbd5e1",
@@ -6385,7 +6387,7 @@ export default function App() {
                             ←
                           </button>
 
-                          <div style={{ textAlign: "center" }}>
+                          <div style={{ textAlign: "center", minWidth: 0, overflowWrap: "anywhere" }}>
                             <div
                               style={{
                                 fontSize: "18px",
