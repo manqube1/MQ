@@ -2143,6 +2143,7 @@ export default function App() {
   const [customerFeedback, setCustomerFeedback] = useState("");
   const [imageFile, setImageFile] = useState(null);
   const [sitePhotos, setSitePhotos] = useState([]);
+  const [stickerBusy, setStickerBusy] = useState(false);
 
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [savedSignatureURL, setSavedSignatureURL] = useState("");
@@ -2822,6 +2823,31 @@ export default function App() {
     });
   };
 
+  const scanJobSticker = async (file, slide) => {
+    if (!file || stickerBusy) return;
+    setStickerBusy(true);
+    try {
+      const blob = await compressImage(file);
+      const path = ref(storage, `job_photos/${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`);
+      await uploadBytesResumable(path, blob);
+      const url = await getDownloadURL(path);
+      const item = { name: slide.title, previewUrl: url, uploadedUrl: url, stickerPart: slide.id, model: "", serial: "", capturedAt: new Date().toISOString() };
+      setSitePhotos(prev => [...prev, item]);
+      try {
+        const dataUrl = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
+        const response = await fetch("/api/scan-sticker", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({imageBase64:String(dataUrl).split(",")[1], mimeType:blob.type || "image/jpeg", target:slide.id})});
+        if (!response.ok) throw new Error("Scan unavailable");
+        const result = await response.json();
+        const model = typeof result.model === "string" ? result.model.trim() : "";
+        const serial = typeof result.serial === "string" ? result.serial.trim() : "";
+        if (model) slide.setter(model);
+        if (serial) slide.serial.setter(serial);
+        setSitePhotos(prev => prev.map(p => p.uploadedUrl === url ? {...p, model, serial, rawText: typeof result.rawText === "string" ? result.rawText : ""} : p));
+        if (!model || !serial) alert("फोटो सेव है। जो नंबर नहीं पढ़ा गया उसे हाथ से भरें।");
+      } catch { alert("फोटो सेव है। AI स्कैन उपलब्ध नहीं है, नंबर हाथ से भरें।"); }
+    } catch { alert("फोटो सेव नहीं हुई। इंटरनेट / Storage जांचकर दोबारा फोटो लें।"); }
+    finally { setStickerBusy(false); }
+  };
   const removeSitePhoto = (index) => {
     setSitePhotos((prev) => prev.filter((_, i) => i !== index));
   };
@@ -3340,6 +3366,7 @@ export default function App() {
   };
 
   const handleJobSubmit = () => {
+    if (stickerBusy) return;
     if (!jobCustName || !jobCustPhone) {
       alert("कृपया कस्टमर का नाम और मोबाइल नंबर भरें!");
       setCheckpointStage(null);
@@ -3429,6 +3456,7 @@ export default function App() {
       location: staffGpsLocation,
       photoURL: combinedPhotoUrls[0] || "",
       sitePhotoUrls: combinedPhotoUrls,
+      stickerPhotos: [...(Array.isArray(selectedComplaint?.stickerPhotos) ? selectedComplaint.stickerPhotos : []), ...sitePhotosSnapshot.filter(p => p.stickerPart && p.uploadedUrl).map(p => ({part:p.stickerPart, url:p.uploadedUrl, model:p.model || "", serial:p.serial || "", rawText:p.rawText || "", capturedAt:p.capturedAt || ""}))],
       signatureURL: savedSignatureURL,
 
       unitModel: isFridgeOrWCSelected ? unitModel || "-" : "-",
@@ -4508,7 +4536,9 @@ export default function App() {
       type: "statusSignStep",
     });
 
-    return slides;
+    const pairs = {unitModel:"unitSerial", compModel:"compSerial", indoorModel:"indoorSerial", outdoorModel:"outdoorSerial", compressorModel:"compressorSerial", indoorMotorModel:"indoorMotorSerial", outdoorMotorModel:"outdoorMotorSerial"};
+    const serialIds = new Set(Object.values(pairs));
+    return slides.filter(x => !serialIds.has(x.id)).map(x => pairs[x.id] && slides.find(y => y.id === pairs[x.id]) ? {...x, type:"stickerPair", serial:slides.find(y => y.id === pairs[x.id])} : x);
   };
 
   const allJobSlides = buildAllSlides();
@@ -4552,6 +4582,7 @@ export default function App() {
 
   const getSlideDisplayValue = (slide) => {
     if (!slide) return "-";
+    if (slide.type === "stickerPair") return `Model: ${slide.value || "-"} | Serial: ${slide.serial.value || "-"}`;
     if (slide.type === "faultStep") {
       const wt =
         isAirCoolerSelected && coolerWorkTypes.length > 0
@@ -4597,6 +4628,7 @@ export default function App() {
   };
 
   const goNextSlide = () => {
+    if (stickerBusy) return;
     if (currentSlide?.id === "amcChoice" && !jobAmc) { alert("AMC YES / NO चुनें!"); return; }
     if (currentSlide?.id === "uniqueId" && (!jobUniqueId.trim() || !lookupJobMaster())) return;
     if (currentSlide?.required) {
@@ -4618,6 +4650,7 @@ export default function App() {
   };
 
   const goPrevSlide = () => {
+    if (stickerBusy) return;
     if (safeSlideIndex === firstBoundary) {
       setCheckpointStage(1);
       return;
@@ -6483,6 +6516,15 @@ export default function App() {
                               </div>
                             )}
 
+                            {currentSlide.type === "stickerPair" && (
+                              <div style={{display:"flex",flexDirection:"column",gap:14}}>
+                                <input style={largeSlideInputStyle} placeholder={currentSlide.placeholder} value={currentSlide.value} onChange={e=>currentSlide.setter(e.target.value)} />
+                                <input style={largeSlideInputStyle} placeholder={currentSlide.serial.placeholder} value={currentSlide.serial.value} onChange={e=>currentSlide.serial.setter(e.target.value)} />
+                                <label style={{padding:14,border:"1px solid #166534",borderRadius:10,textAlign:"center",cursor:"pointer"}}>{stickerBusy ? "फोटो सेव / स्कैन हो रही है..." : "📷 फोटो खींचें (AI Scan)"}<input type="file" accept="image/*" capture="environment" disabled={stickerBusy} style={{display:"block",width:"100%"}} onChange={e=>{const file=e.target.files?.[0]; e.target.value=""; scanJobSticker(file,currentSlide);}} /></label>
+                                {sitePhotos.filter(p=>p.stickerPart===currentSlide.id).map(p=><img key={p.uploadedUrl} src={p.uploadedUrl} alt={p.name} style={{maxWidth:"100%",maxHeight:180,objectFit:"contain"}} />)}
+                                <button type="button" disabled={stickerBusy} onClick={goNextSlide} style={{padding:16,background:"#166534",color:"white",border:0,borderRadius:10,fontSize:18,fontWeight:"bold"}}>आगे बढ़ें →</button>
+                              </div>
+                            )}
                             {currentSlide.type === "textarea" && (
                               <div
                                 style={{
