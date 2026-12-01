@@ -1055,7 +1055,12 @@ const PrintableJobSheet = ({ job, onClose }) => {
             </tbody>
           </table>
 
-          {isFridgeOrWCJob ? (
+          {job.fieldDetails && Object.keys(job.fieldDetails).length > 0 && (
+            <table className="js-table"><tbody><tr className="js-sec-hdr"><td colSpan="2">{job.productType} — TECHNICAL DETAILS</td></tr>{Object.entries(job.fieldDetails).map(([label,value])=><tr key={label}><td>{label}</td><td>{value || "-"}</td></tr>)}</tbody></table>
+          )}
+          {job.fieldDetails && (job.categoryType !== "HVAC & Refrigeration" || ["AHU Unit","Chiller Unit"].includes(job.productType)) ? (
+            <table className="js-table"><tbody>{[["Fault",job.faultDetails],["Work Done",job.desc],["Status",job.status],["Service Charge",job.serviceCharge],["Total",job.totalAmount],["Remarks",job.note]].map(([label,value])=><tr key={label}><td>{label}</td><td>{value ?? "-"}</td></tr>)}{(job.usedParts || []).map((part,i)=><tr key={i}><td>{part.partName}</td><td>{part.qty} × ₹{part.amount}</td></tr>)}{job.signatureURL && <tr><td>Customer Signature</td><td><img src={job.signatureURL} style={{maxWidth:150}} alt="Customer signature" /></td></tr>}</tbody></table>
+          ) : isFridgeOrWCJob ? (
             <>
               <table className="js-table" style={{ borderTop: "none" }}>
                 <tbody>
@@ -2068,6 +2073,8 @@ export default function App() {
   const [billNo, setBillNo] = useState("");
   const [amcDate, setAmcDate] = useState("");
   const [faultDetails, setFaultDetails] = useState("");
+  const [fieldDetails, setFieldDetails] = useState({});
+  const fieldTemplates = {"Split / Window AC": ["AC प्रकार (Split / Window)", "Cooling / airflow test"], "Inverter AC": ["PCB / inverter error code", "Inverter drive status"], "Cassette AC": ["Drain pump / float switch", "Four-way airflow / louver"], "Ductable AC": ["Duct leakage / insulation", "Static pressure / airflow", "Blower / belt condition"], "VRV / VRF System": ["Indoor unit IDs / quantity", "Outdoor module IDs", "Error code / communication", "Refrigerant circuit details"], "AHU Unit": ["AHU model / serial", "Filter / differential pressure", "Blower / belt / bearing", "Airflow / damper", "Inlet / outlet temperature"], "Chiller Unit": ["Chiller model / serial", "Compressor model / serial", "Chilled water inlet / outlet temperature", "Water flow / pump", "Refrigerant pressure / error code"], "Refrigerator / Deep Freezer": ["Cabinet temperature", "Thermostat / defrost", "Door gasket condition"], "Water Cooler": ["Water temperature", "Water leakage / hygiene"], "Cooler": ["Water distribution / cooling test"], "House Wiring & Panel": ["Circuit / location", "Wire size / load", "Panel / protection condition", "Insulation / continuity test"], "DB / MCB / MCCB Work": ["DB location / circuit", "Breaker rating / poles", "Trip / protection test"], "Earthing & Lightning Arrester": ["Electrode / arrester type", "Earth resistance (ohm)", "Continuity / connection condition"], "Three Phase Industrial Panel": ["Panel rating / load", "R/Y/B voltage", "R/Y/B current", "Contactor / overload / protection"], "Inverter / UPS / Battery Setup": ["Inverter / UPS model and serial", "Battery type / capacity / quantity", "Input / output voltage", "Backup / charging test"], "Pipe Fitting & Leakage Repair": ["Pipe material / diameter", "Leak location / repair", "Pressure / leakage test"], "Sanitary & Bathroom Fitting": ["Fixture type / quantity", "Connection / seal condition", "Flow / leakage test"], "Water Tank Installation": ["Tank capacity / material", "Inlet / outlet / overflow", "Support / leakage test"], "Boring & Submersible Pump Work": ["Bore depth / pipe size", "Pump model / serial / HP", "Water discharge / electrical test"], "Drainage & Sewer Line Fitting": ["Pipe diameter / length", "Slope / blockage", "Flow / leakage test"], "Pressure Pump Installation": ["Pump model / serial / HP", "Inlet / outlet pressure", "Pressure switch / flow test"], "Flooring & Tiling": ["Area / dimensions", "Tile / material / quantity", "Level / joints / finish"], "Brickwork & Plastering": ["Area / thickness", "Brick / mortar material", "Level / finish / curing"], "RCC Roof & Pillar Casting": ["Location / dimensions", "Reinforcement / concrete details", "Inspection / curing record"], "Waterproofing & Leakage Solution": ["Leak location / area", "Surface / waterproofing material", "Water test / result"], "Foundation & Excavation": ["Location / depth / dimensions", "Soil / site condition", "Inspection / work progress"], "Wall Putty & Painting": ["Area / surface condition", "Putty / primer / paint", "Coats / finish"]};
 
   const [unitModel, setUnitModel] = useState("");
   const [unitSerial, setUnitSerial] = useState("");
@@ -3237,6 +3244,7 @@ export default function App() {
     setBillNo("");
     setAmcDate("");
     setFaultDetails("");
+    setFieldDetails({});
 
     setUnitModel("");
     setUnitSerial("");
@@ -3328,6 +3336,7 @@ export default function App() {
     setCategoryType(comp.categoryType || "HVAC & Refrigeration");
     setProductType(comp.productType || "Split / Window AC");
     setFaultDetails(comp.faultDetails || comp.desc || "");
+    setFieldDetails({[comp.productType]: comp.fieldDetails || {}});
     setWorkDone(
       comp.productType === "Cooler"
         ? "कूलर जनरल सर्विस एवं केमिकल/पानी से सफाई"
@@ -3440,6 +3449,7 @@ export default function App() {
       productType,
       product: "[" + categoryType + "] " + productType,
       faultDetails: faultDetails || workDone || "-",
+      fieldDetails: Object.fromEntries((isAirCoolerSelected ? [] : fieldTemplates[productType] || []).map(label => [label, fieldDetails[productType]?.[label] || ""])),
       desc:
         workDone ||
         (isAirCoolerSelected
@@ -4209,7 +4219,7 @@ export default function App() {
           onSelect: setCoolerBodyPaint,
         }
       );
-    } else {
+    } else if (categoryType === "HVAC & Refrigeration" && !["AHU Unit", "Chiller Unit"].includes(productType)) {
       slides.push(
         {
           id: "indoorModel",
@@ -4495,6 +4505,10 @@ export default function App() {
         );
       }
     }
+
+    (isAirCoolerSelected ? [] : fieldTemplates[productType] || []).forEach((label, i) => {
+      slides.push({id: `field_${i}`, title: label, type: "fieldDetail", placeholder: "विवरण दर्ज करें / Enter details", value: fieldDetails[productType]?.[label] || "", setter: value => setFieldDetails(prev => ({...prev, [productType]: {...prev[productType], [label]: value}}))});
+    });
 
     // भाग 1: किया गया कार्य
     slides.push({
@@ -6526,6 +6540,13 @@ export default function App() {
                               </div>
                             )}
 
+                            {currentSlide.type === "fieldDetail" && (
+                              <div style={{display:"flex",flexDirection:"column",gap:14}}>
+                                <textarea rows="3" style={largeSlideInputStyle} placeholder={currentSlide.placeholder} value={currentSlide.value} onChange={e=>currentSlide.setter(e.target.value)} />
+                                <label style={{padding:14,border:"1px solid #166534",borderRadius:10,textAlign:"center"}}>📷 फोटो खींचें<input type="file" accept="image/*" capture="environment" style={{display:"block",width:"100%"}} onChange={e=>{handleSitePhotosChange(e);e.target.value="";}} /></label>
+                                <button type="button" onClick={goNextSlide} style={{padding:16,background:"#166534",color:"white",border:0,borderRadius:10,fontSize:18,fontWeight:"bold"}}>आगे बढ़ें →</button>
+                              </div>
+                            )}
                             {currentSlide.type === "stickerPair" && (
                               <div style={{display:"flex",flexDirection:"column",gap:14}}>
                                 <input style={largeSlideInputStyle} placeholder={currentSlide.placeholder} value={currentSlide.value} onChange={e=>currentSlide.setter(e.target.value)} />
