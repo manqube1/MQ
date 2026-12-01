@@ -6345,13 +6345,16 @@ export default function App() {
                           style={{
                             display: "grid",
                             gridTemplateColumns: "56px minmax(0, 1fr) 56px",
-                            width: "100%",
+                            width: "100vw",
+                            position: "relative",
+                            left: "50%",
+                            transform: "translateX(-50%)",
                             boxSizing: "border-box",
                             alignItems: "center",
                             background: "#ffffff",
                             border: "2px solid #cbd5e1",
                             borderRadius: "12px",
-                            padding: "10px 10mm",
+                            padding: "10px calc(10mm - 2px)",
                             marginBottom: "10px",
                           }}
                         >
