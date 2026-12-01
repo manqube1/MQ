@@ -6451,6 +6451,11 @@ export default function App() {
                             display: "flex",
                             flexDirection: "column",
                             justifyContent: "space-between",
+                            width: "100%",
+                            height: "clamp(320px, 62vh, 560px)",
+                            boxSizing: "border-box",
+                            overflowY: "auto",
+                            overflowX: "hidden",
                             boxShadow: "0 6px 18px rgba(0,0,0,0.06)",
                           }}
                         >
