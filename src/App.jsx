@@ -2060,6 +2060,8 @@ export default function App() {
   const [inspectedJob, setInspectedJob] = useState(null);
   const [lastSubmittedJob, setLastSubmittedJob] = useState(null);
 
+  const [jobAmc, setJobAmc] = useState("");
+  const [jobUniqueId, setJobUniqueId] = useState("");
   const [jobCustName, setJobCustName] = useState("");
   const [jobCustAddress, setJobCustAddress] = useState("");
   const [jobCustPhone, setJobCustPhone] = useState("");
@@ -3201,6 +3203,8 @@ export default function App() {
 
   const resetJobForm = () => {
     setSelectedComplaint(null);
+    setJobAmc("");
+    setJobUniqueId("");
     setJobCustName("");
     setJobCustPhone("");
     setJobCustAddress("");
@@ -3399,6 +3403,8 @@ export default function App() {
     const updatedRecord = {
       jobSheetNo,
       billNo: billNo || "-",
+      amc: jobAmc,
+      uniqueId: jobUniqueId.trim(),
       amcDate: amcDate || "-",
       customerName: jobCustName,
       customerPhone: jobCustPhone,
@@ -3801,14 +3807,14 @@ export default function App() {
   const buildAllSlides = () => {
     const slides = [
       {
-        id: "custName",
-        title: "ग्राहक / संस्था का नाम लिखें (Customer Name)",
-        type: "text",
-        placeholder: "जैसे: Green Leaf Enterprises / रेलवे ऑफिस / ग्राहक का नाम",
-        value: jobCustName,
-        setter: setJobCustName,
-        required: true,
+        id: "amcChoice", title: "क्या AMC है? (AMC YES / NO)", type: "choice",
+        options: [{value: "YES", label: "YES"}, {value: "NO", label: "NO"}],
+        value: jobAmc, onSelect: (val) => { setJobAmc(val); setJobUniqueId(""); },
       },
+      ...(jobAmc === "YES" ? [{
+        id: "uniqueId", title: "यूनिक ID नंबर दर्ज करें (Unique ID)", type: "text",
+        placeholder: "Unique ID", value: jobUniqueId, setter: setJobUniqueId, required: true,
+      }] : []),
       {
         id: "custPhone",
         title: "संपर्क एवं मोबाइल नंबर दर्ज करें (Mobile No.)",
@@ -3817,6 +3823,15 @@ export default function App() {
         placeholder: "10 अंकों का मोबाइल नंबर",
         value: jobCustPhone,
         setter: setJobCustPhone,
+        required: true,
+      },
+      {
+        id: "custName",
+        title: "ग्राहक / संस्था का नाम लिखें (Customer Name)",
+        type: "text",
+        placeholder: "जैसे: Green Leaf Enterprises / रेलवे ऑफिस / ग्राहक का नाम",
+        value: jobCustName,
+        setter: setJobCustName,
         required: true,
       },
       {
@@ -4499,6 +4514,41 @@ export default function App() {
   const allJobSlides = buildAllSlides();
   const safeSlideIndex = Math.min(slideIndex, allJobSlides.length - 1);
   const currentSlide = allJobSlides[safeSlideIndex];
+  const firstBoundary = allJobSlides.findIndex(s => s.id === "amcDate") + 1;
+  const secondBoundary = Math.min(firstBoundary + 10, allJobSlides.length - 2);
+  const lookupJobMaster = () => {
+    const norm = v => String(v || "").trim().toLowerCase().replace(/\s+/g, "");
+    const byId = jobAmc === "YES";
+    const key = norm(byId ? jobUniqueId : jobCustPhone);
+    let local = [];
+    try { local = Object.values(JSON.parse(localStorage.getItem("mq_jobsheet_master_v2") || "{}")); } catch {}
+    const matches = [...jobSheets, ...local].filter(x => x && norm(byId ? x.uniqueId : (x.customerPhone || x.mobile)) === key);
+    const valid = v => v != null && String(v).trim() !== "" && v !== "-";
+    const fields = ["unitModel","unitSerial","indoorModel","indoorSerial","outdoorModel","outdoorSerial","compressorModel","compressorSerial","indoorMotorModel","indoorMotorSerial","outdoorMotorModel","outdoorMotorSerial"];
+    const distinct = new Map();
+    for (const x of matches) {
+      if (!byId && !fields.some(f => valid(x[f])) && !valid(x.uniqueId)) continue;
+      const k = JSON.stringify([norm(x.uniqueId), ...fields.map(f => norm(valid(x[f]) ? x[f] : ""))]);
+      if (!distinct.has(k)) distinct.set(k,x);
+    }
+    const records = [...distinct.values()];
+    if (!records.length) { if (byId) { alert("Unique ID का रिकॉर्ड नहीं मिला। सही ID दर्ज करें।"); return false; } return true; }
+    let record = records[0];
+    if (records.length > 1) {
+      const choice = window.prompt("सही मशीन का नंबर चुनें:\n" + records.map((x,i) => `${i+1}. ${x.customerName || ""} | ${x.uniqueId || ""} | ${x.indoorModel || x.unitModel || x.productType || ""} | ${x.indoorSerial || x.unitSerial || ""}`).join("\n"));
+      if (!choice || !/^\d+$/.test(choice) || !records[Number(choice)-1]) return false;
+      record = records[Number(choice)-1];
+    }
+    const setters = [setUnitModel,setUnitSerial,setIndoorModel,setIndoorSerial,setOutdoorModel,setOutdoorSerial,setCompressorModel,setCompressorSerial,setIndoorMotorModel,setIndoorMotorSerial,setOutdoorMotorModel,setOutdoorMotorSerial];
+    fields.forEach((f,i) => setters[i](valid(record[f]) ? String(record[f]) : ""));
+    if (valid(record.customerName)) setJobCustName(record.customerName);
+    if (valid(record.customerAddress || record.address)) setJobCustAddress(record.customerAddress || record.address);
+    if (valid(record.customerPhone || record.mobile)) setJobCustPhone(record.customerPhone || record.mobile);
+    if (valid(record.uniqueId)) setJobUniqueId(record.uniqueId);
+    if (valid(record.categoryType)) setCategoryType(record.categoryType);
+    if (valid(record.productType)) setProductType(record.productType);
+    return true;
+  };
 
   const getSlideDisplayValue = (slide) => {
     if (!slide) return "-";
@@ -4535,9 +4585,9 @@ export default function App() {
     const workBillingIdx = allJobSlides.findIndex(
       (s) => s.id === "workBilling"
     );
-    if (idx === 4) {
+    if (idx === firstBoundary - 1) {
       setCheckpointStage(1);
-    } else if (idx === 14) {
+    } else if (idx === secondBoundary - 1) {
       setCheckpointStage(2);
     } else if (idx === workBillingIdx) {
       setCheckpointStage(3);
@@ -4547,12 +4597,14 @@ export default function App() {
   };
 
   const goNextSlide = () => {
+    if (currentSlide?.id === "amcChoice" && !jobAmc) { alert("AMC YES / NO चुनें!"); return; }
+    if (currentSlide?.id === "uniqueId" && (!jobUniqueId.trim() || !lookupJobMaster())) return;
     if (currentSlide?.required) {
       if (currentSlide.id === "custName" && !jobCustName.trim()) {
         alert("कृपया कस्टमर का नाम लिखें!");
         return;
       }
-      if (currentSlide.id === "custPhone" && jobCustPhone.trim().length < 10) {
+      if (currentSlide.id === "custPhone" && !/^\d{10}$/.test(jobCustPhone.trim())) {
         alert("कृपया सही 10 अंकों का मोबाइल नंबर लिखें!");
         return;
       }
@@ -4561,15 +4613,16 @@ export default function App() {
         return;
       }
     }
+    if (currentSlide?.id === "custPhone" && jobAmc === "NO" && !lookupJobMaster()) return;
     advanceAfterIndex(safeSlideIndex);
   };
 
   const goPrevSlide = () => {
-    if (safeSlideIndex === 5) {
+    if (safeSlideIndex === firstBoundary) {
       setCheckpointStage(1);
       return;
     }
-    if (safeSlideIndex === 15) {
+    if (safeSlideIndex === secondBoundary) {
       setCheckpointStage(2);
       return;
     }
@@ -4588,8 +4641,8 @@ export default function App() {
   const handleContinueFromSummary = () => {
     const stage = checkpointStage;
     setCheckpointStage(null);
-    if (stage === 1) setSlideIndex(5);
-    else if (stage === 2) setSlideIndex(15);
+    if (stage === 1) setSlideIndex(firstBoundary);
+    else if (stage === 2) setSlideIndex(secondBoundary);
     else if (stage === 3) {
       const finalIdx = allJobSlides.findIndex((s) => s.id === "statusSign");
       setSlideIndex(finalIdx >= 0 ? finalIdx : allJobSlides.length - 1);
@@ -6121,9 +6174,9 @@ export default function App() {
                           }}
                         >
                           {checkpointStage === 1 &&
-                            "✅ चरण 1 पूर्ण • पॉइंट 1 से 5 तक की समरी"}
+                            `✅ चरण 1 पूर्ण • पॉइंट 1 से ${firstBoundary} तक की समरी`}
                           {checkpointStage === 2 &&
-                            "✅ चरण 2 पूर्ण • पॉइंट 1 से 15 तक की पूरी समरी"}
+                            `✅ चरण 2 पूर्ण • पॉइंट 1 से ${secondBoundary} तक की पूरी समरी`}
                           {checkpointStage === 3 &&
                             "✅ चरण 3 पूर्ण • पॉइंट 1 से स्पेयर पार्ट्स तक की पूरी समरी"}
                         </div>
@@ -6150,9 +6203,9 @@ export default function App() {
                         {(() => {
                           const endSliceIndex =
                             checkpointStage === 1
-                              ? 5
+                              ? firstBoundary
                               : checkpointStage === 2
-                              ? 15
+                              ? secondBoundary
                               : allJobSlides.findIndex(
                                   (s) => s.id === "workBilling"
                                 ) + 1;
@@ -6245,8 +6298,8 @@ export default function App() {
                             boxShadow: "0 4px 12px rgba(22,101,52,0.25)",
                           }}
                         >
-                          {checkpointStage === 1 && "आगे बढ़ें (पॉइंट 6 से) →"}
-                          {checkpointStage === 2 && "आगे बढ़ें (पॉइंट 16 से) →"}
+                          {checkpointStage === 1 && `आगे बढ़ें (पॉइंट ${firstBoundary+1} से) →`}
+                          {checkpointStage === 2 && `आगे बढ़ें (पॉइंट ${secondBoundary+1} से) →`}
                           {checkpointStage === 3 &&
                             "आगे बढ़ें (फोटो व हस्ताक्षर) →"}
                         </button>
@@ -6263,7 +6316,7 @@ export default function App() {
                             background: "#ffffff",
                             border: "2px solid #cbd5e1",
                             borderRadius: "12px",
-                            padding: "10px 14px",
+                            padding: "10px 10mm",
                             marginBottom: "10px",
                           }}
                         >
@@ -6316,11 +6369,11 @@ export default function App() {
                                 fontWeight: "bold",
                               }}
                             >
-                              {safeSlideIndex < 5
-                                ? "चरण 1 (1–5)"
-                                : safeSlideIndex < 15
-                                ? "चरण 2 (6–15)"
-                                : "चरण 3 (16 से स्पेयर पार्ट्स तक)"}
+                              {safeSlideIndex < firstBoundary
+                                ? `चरण 1 (1–${firstBoundary})`
+                                : safeSlideIndex < secondBoundary
+                                ? `चरण 2 (${firstBoundary+1}–${secondBoundary})`
+                                : `चरण 3 (${secondBoundary+1} से स्पेयर पार्ट्स तक)`}
                             </div>
                           </div>
 
@@ -6421,10 +6474,10 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  {safeSlideIndex === 4
-                                    ? "1 से 5 की पूरी समरी देखें →"
-                                    : safeSlideIndex === 14
-                                    ? "1 से 15 की पूरी समरी देखें →"
+                                  {safeSlideIndex === firstBoundary - 1
+                                    ? `1 से ${firstBoundary} की पूरी समरी देखें →`
+                                    : safeSlideIndex === secondBoundary - 1
+                                    ? `1 से ${secondBoundary} की पूरी समरी देखें →`
                                     : "आगे बढ़ें →"}
                                 </button>
                               </div>
@@ -6463,10 +6516,10 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  {safeSlideIndex === 4
-                                    ? "1 से 5 की पूरी समरी देखें →"
-                                    : safeSlideIndex === 14
-                                    ? "1 से 15 की पूरी समरी देखें →"
+                                  {safeSlideIndex === firstBoundary - 1
+                                    ? `1 से ${firstBoundary} की पूरी समरी देखें →`
+                                    : safeSlideIndex === secondBoundary - 1
+                                    ? `1 से ${secondBoundary} की पूरी समरी देखें →`
                                     : "आगे बढ़ें →"}
                                 </button>
                               </div>
