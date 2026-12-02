@@ -92,31 +92,39 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
-const TELEGRAM_BOT_TOKEN = import.meta.env.VITE_TELEGRAM_BOT_TOKEN || "";
+const TELEGRAM_BOT_TOKEN = "8692296744:AAEsSO0K5x0yv_gnjljcAYvNCaIauNvCSac";
 const TELEGRAM_CHAT_ID = "5603316430";
 
 // सभी उपलब्ध प्रोडक्ट्स की मास्टर लिस्ट (Admin द्वारा Staff को असाइन करने के लिए)
 const ALL_ASSIGNABLE_PRODUCTS = [
-  "HVAC & Refrigeration",
-  "Electrical",
-  "Plumbing",
-  "Civil",
+  "Split / Window AC",
+  "Inverter AC",
+  "Cassette AC",
+  "Ductable AC",
+  "VRV / VRF System",
+  "AHU Unit",
+  "Chiller Unit",
+  "Refrigerator / Deep Freezer",
+  "Water Cooler",
+  "Cooler",
+  "House Wiring & Panel",
+  "DB / MCB / MCCB Work",
+  "Earthing & Lightning Arrester",
+  "Three Phase Industrial Panel",
+  "Inverter / UPS / Battery Setup",
+  "Pipe Fitting & Leakage Repair",
+  "Sanitary & Bathroom Fitting",
+  "Water Tank Installation",
+  "Boring & Submersible Pump Work",
+  "Drainage & Sewer Line Fitting",
+  "Pressure Pump Installation",
+  "Flooring & Tiling",
+  "Brickwork & Plastering",
+  "RCC Roof & Pillar Casting",
+  "Waterproofing & Leakage Solution",
+  "Foundation & Excavation",
+  "Wall Putty & Painting",
 ];
-
-// पुराने job records में categoryType न होने पर product से श्रेणी पहचानें।
-const getJobServiceCategory = (job) => {
-  const category = String(job.categoryType || "").trim().toLowerCase();
-  if (category.includes("hvac") || category.includes("refrigeration")) return "HVAC & Refrigeration";
-  if (category.includes("electrical")) return "Electrical";
-  if (category.includes("plumb")) return "Plumbing";
-  if (category.includes("civil")) return "Civil";
-  const product = `${job.productType || ""} ${job.product || ""}`.toLowerCase();
-  if (/ac|air condition|refrigerat|freezer|cooler|chiller|vrf|vrv|ahu|duct|cassette/.test(product)) return "HVAC & Refrigeration";
-  if (/electric|wiring|panel|mcb|mccb|earthing|inverter|ups|battery/.test(product)) return "Electrical";
-  if (/plumb|pipe|sanitary|bathroom|water tank|boring|submersible|drain|sewer|pump/.test(product)) return "Plumbing";
-  if (/civil|floor|tiling|brick|plaster|rcc|waterproof|foundation|excavat|painting|putty/.test(product)) return "Civil";
-  return null;
-};
 
 const HINDI_MONTHS = [
   "जनवरी (January)",
@@ -2052,6 +2060,30 @@ export default function App() {
   const [inspectedJob, setInspectedJob] = useState(null);
   const [lastSubmittedJob, setLastSubmittedJob] = useState(null);
 
+  const [staffAmcChoice, setStaffAmcChoice] = useState("NO");
+  const [staffUniqueId, setStaffUniqueId] = useState("");
+  const [staffMasterMessage, setStaffMasterMessage] = useState("");
+  const findStaffMaster = (key, value) => {
+    if (!String(value || "").trim()) return null;
+    try {
+      const masters = JSON.parse(localStorage.getItem("mq_jobsheet_master_v2") || "{}");
+      const normalized = String(value).trim().toLowerCase();
+      return Object.values(masters).find((record) => record && typeof record === "object" &&
+        String(record[key] || "").trim().toLowerCase() === normalized) || null;
+    } catch { return null; }
+  };
+  const applyStaffMaster = (record) => {
+    if (!record) return;
+    setJobCustName(record.customerName || "");
+    setJobCustAddress(record.address || "");
+    setJobCustPhone(record.mobile || "");
+    setUnitModel(record.unitModel || ""); setUnitSerial(record.unitSerial || "");
+    setIndoorModel(record.indoorModel || ""); setIndoorSerial(record.indoorSerial || "");
+    setOutdoorModel(record.outdoorModel || ""); setOutdoorSerial(record.outdoorSerial || "");
+    setCompressorModel(record.compressorModel || ""); setCompressorSerial(record.compressorSerial || "");
+    setIndoorMotorModel(record.indoorMotorModel || ""); setIndoorMotorSerial(record.indoorMotorSerial || "");
+    setOutdoorMotorModel(record.outdoorMotorModel || ""); setOutdoorMotorSerial(record.outdoorMotorSerial || "");
+  };
   const [jobCustName, setJobCustName] = useState("");
   const [jobCustAddress, setJobCustAddress] = useState("");
   const [jobCustPhone, setJobCustPhone] = useState("");
@@ -2538,9 +2570,9 @@ export default function App() {
           s.phone === phone ? { ...s, assignedProducts: productsList } : s
         )
       );
-      alert("✅ स्टाफ की कैटेगरी अपडेट हो गई!");
+      alert("✅ स्टाफ के प्रोडक्ट्स सफलतापूर्वक अपडेट हो गए!");
     } catch (err) {
-      alert("कैटेगरी सेव करने में त्रुटि: " + err.message);
+      alert("प्रोडक्ट्स सेव करने में त्रुटि: " + err.message);
     }
   };
 
@@ -3276,8 +3308,19 @@ export default function App() {
     setCheckpointStage(null);
   };
 
+  const handleStaffMasterLookup = (key, value) => {
+    const record = findStaffMaster(key, value);
+    if (record) {
+      applyStaffMaster(record);
+      setStaffMasterMessage("पुराना मास्टर रिकॉर्ड मिल गया। विवरण जाँच लें।");
+    } else {
+      setStaffMasterMessage("इस नंबर का रिकॉर्ड इस डिवाइस पर नहीं मिला। नया विवरण भरें।");
+    }
+  };
+
   const handleOpenBlankNewJob = () => {
     resetJobForm();
+    setStaffAmcChoice("NO"); setStaffUniqueId(""); setStaffMasterMessage("");
     setStaffSubTab("newJobForm");
   };
 
@@ -3390,6 +3433,8 @@ export default function App() {
 
     const updatedRecord = {
       jobSheetNo,
+      amc: staffAmcChoice,
+      uniqueId: staffUniqueId.trim(),
       billNo: billNo || "-",
       amcDate: amcDate || "-",
       customerName: jobCustName,
@@ -3687,11 +3732,14 @@ export default function App() {
     : [];
 
   const filterJobsForCurrentStaff = (jobsArray) => {
-    // No category assignment = no access. Admin can assign one or more categories.
-    if (staffAllowedProducts.length === 0) return [];
+    if (staffAllowedProducts.length === 0) return jobsArray;
     return jobsArray.filter((job) => {
-      const category = getJobServiceCategory(job);
-      return category && staffAllowedProducts.includes(category);
+      const pType = String(job.productType || "").toLowerCase();
+      const pFull = String(job.product || "").toLowerCase();
+      return staffAllowedProducts.some((allowed) => {
+        const aLower = allowed.toLowerCase();
+        return pType === aLower || pFull.includes(aLower);
+      });
     });
   };
 
@@ -3790,22 +3838,26 @@ export default function App() {
   const buildAllSlides = () => {
     const slides = [
       {
+        id: "amcChoice", title: "AMC है? (Yes / No)", type: "choice",
+        options: [{value:"YES",label:"हाँ — AMC है"},{value:"NO",label:"नहीं — AMC नहीं है"}],
+        value: staffAmcChoice, setter: setStaffAmcChoice, required: true,
+      },
+      ...(staffAmcChoice === "YES" ? [{
+        id:"staffUniqueId", title:"Unique ID डालें (मास्टर रिकॉर्ड)", type:"text",
+        placeholder:"Unique ID", value:staffUniqueId,
+        setter:(v)=>{setStaffUniqueId(v); handleStaffMasterLookup("uniqueId",v);}, required:true,
+      }] : [{
+        id:"custPhone", title:"कस्टमर मोबाइल नंबर (पुराना रिकॉर्ड खोजें)", type:"tel",
+        maxLength:10, placeholder:"10 अंकों का मोबाइल नंबर", value:jobCustPhone,
+        setter:(v)=>{setJobCustPhone(v); if(String(v).length===10)handleStaffMasterLookup("mobile",v);}, required:true,
+      }]),
+      {
         id: "custName",
         title: "ग्राहक / संस्था का नाम लिखें (Customer Name)",
         type: "text",
         placeholder: "जैसे: Green Leaf Enterprises / रेलवे ऑफिस / ग्राहक का नाम",
         value: jobCustName,
         setter: setJobCustName,
-        required: true,
-      },
-      {
-        id: "custPhone",
-        title: "संपर्क एवं मोबाइल नंबर दर्ज करें (Mobile No.)",
-        type: "tel",
-        maxLength: 10,
-        placeholder: "10 अंकों का मोबाइल नंबर",
-        value: jobCustPhone,
-        setter: setJobCustPhone,
         required: true,
       },
       {
@@ -4524,9 +4576,9 @@ export default function App() {
     const workBillingIdx = allJobSlides.findIndex(
       (s) => s.id === "workBilling"
     );
-    if (idx === 4) {
+    if (allJobSlides[idx]?.id === "amcDate") {
       setCheckpointStage(1);
-    } else if (idx === 14) {
+    } else if (allJobSlides[idx]?.id === "outdoorMotorSerial") {
       setCheckpointStage(2);
     } else if (idx === workBillingIdx) {
       setCheckpointStage(3);
@@ -4537,6 +4589,7 @@ export default function App() {
 
   const goNextSlide = () => {
     if (currentSlide?.required) {
+      if (currentSlide.id === "staffUniqueId" && !staffUniqueId.trim()) { alert("AMC Unique ID डालें"); return; }
       if (currentSlide.id === "custName" && !jobCustName.trim()) {
         alert("कृपया कस्टमर का नाम लिखें!");
         return;
@@ -4554,11 +4607,11 @@ export default function App() {
   };
 
   const goPrevSlide = () => {
-    if (safeSlideIndex === 5) {
+    if (allJobSlides[safeSlideIndex - 1]?.id === "amcDate") {
       setCheckpointStage(1);
       return;
     }
-    if (safeSlideIndex === 15) {
+    if (allJobSlides[safeSlideIndex - 1]?.id === "outdoorMotorSerial") {
       setCheckpointStage(2);
       return;
     }
@@ -4577,8 +4630,8 @@ export default function App() {
   const handleContinueFromSummary = () => {
     const stage = checkpointStage;
     setCheckpointStage(null);
-    if (stage === 1) setSlideIndex(5);
-    else if (stage === 2) setSlideIndex(15);
+    if (stage === 1) setSlideIndex(Math.max(0, allJobSlides.findIndex(s => s.id === "category")));
+    else if (stage === 2) setSlideIndex(Math.max(0, allJobSlides.findIndex(s => s.id === "faultDetails")));
     else if (stage === 3) {
       const finalIdx = allJobSlides.findIndex((s) => s.id === "statusSign");
       setSlideIndex(finalIdx >= 0 ? finalIdx : allJobSlides.length - 1);
@@ -4654,10 +4707,10 @@ export default function App() {
             }}
           >
             <h3 style={{ margin: "0 0 4px 0", color: "#0f766e", fontSize: "17px" }}>
-              📦 {editingStaffProducts.name} — Categories चुनें
+              📦 {editingStaffProducts.name} — Products चुनें
             </h3>
             <p style={{ margin: "0 0 12px 0", fontSize: "12px", color: "#475569" }}>
-              स्टाफ को केवल चुनी हुई सर्विस कैटेगरी की शिकायतें और जॉब्स दिखेंगी।
+              जिन प्रोडक्ट्स पर आप टिक करेंगे, इस स्टाफ को केवल उन्हीं प्रोडक्ट्स की कम्प्लेंट व जॉब्स दिखेंगी (ताकि लिस्ट लंबी न हो)।
             </p>
 
             <div
@@ -5588,7 +5641,7 @@ export default function App() {
                           marginTop: "2px",
                         }}
                       >
-                        📦 Assigned Categories: {staffAllowedProducts.join(", ")}
+                        📦 Assigned Products: {staffAllowedProducts.join(", ")}
                       </div>
                     )}
                   </div>
@@ -6083,6 +6136,7 @@ export default function App() {
               {/* FOCUS MODE LARGE SLIDE-BY-SLIDE WIZARD + 3 CHECKPOINT SUMMARIES */}
               {staffSubTab === "newJobForm" && (
                 <div>
+                  {staffMasterMessage && <p role="status" style={{fontSize:13,color:"#166534"}}>{staffMasterMessage}</p>}
                   {checkpointStage !== null ? (
                     <div
                       style={{
@@ -6252,7 +6306,7 @@ export default function App() {
                             background: "#ffffff",
                             border: "2px solid #cbd5e1",
                             borderRadius: "12px",
-                            padding: "10px 14px",
+                            padding: "10px 10mm",
                             marginBottom: "10px",
                           }}
                         >
@@ -8842,7 +8896,7 @@ export default function App() {
                           color: "#0f766e",
                         }}
                       >
-                        👷 अधिकृत स्टाफ लिस्ट &amp; Assigned Categories
+                        👷 अधिकृत स्टाफ लिस्ट &amp; Assigned Products
                       </h4>
 
                       <form
@@ -8950,10 +9004,10 @@ export default function App() {
                                   }}
                                 >
                                   {assignedList.length > 0
-                                    ? `📂 ${assignedList.length} Categories: ${assignedList.join(
+                                    ? `📦 ${assignedList.length} Products: ${assignedList.join(
                                         ", "
                                       )}`
-                                    : "कोई कैटेगरी नहीं (शिकायतें नहीं दिखेंगी)"}
+                                    : "📦 सभी Products (No Filter)"}
                                 </div>
                               </div>
                               <div style={{ display: "flex", gap: "6px" }}>
@@ -8977,7 +9031,7 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  📂 Categories
+                                  📦 Products
                                 </button>
                                 <button
                                   type="button"
