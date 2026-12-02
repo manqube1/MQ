@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
 import "./JobSheet.css";
 import { HandleAiPhotoChange } from "./HandleAiPhotoChange";
 
@@ -16,6 +17,8 @@ const initialFormData = {
   staffName: "",
   amc: "NO",
   uniqueId: "",
+  amcStartDate: "",
+  amcEndDate: "",
   mobile: "",
   customerName: "",
   address: "",
@@ -110,6 +113,8 @@ function applyMasterToForm(prev, record) {
   if (record.address) next.address = record.address;
   if (record.mobile) next.mobile = record.mobile;
   if (record.uniqueId) next.uniqueId = record.uniqueId;
+  if (record.amcStartDate) next.amcStartDate = record.amcStartDate;
+  if (record.amcEndDate) next.amcEndDate = record.amcEndDate;
 
   for (const field of MASTER_FIELDS) {
     if (record[field]) {
@@ -142,6 +147,17 @@ export default function JobSheet() {
   // मोबाइल सिग्नेचर मोडल स्टेट
   const [sigModalOpen, setSigModalOpen] = useState(false);
   const [signatureDataUrl, setSignatureDataUrl] = useState("");
+  const [qrDataUrl, setQrDataUrl] = useState("");
+  // QR encodes the job reference only, never customer phone/address or signatures.
+  useEffect(() => {
+    const reference = String(formData.uniqueId || formData.jobNo || "").trim();
+    if (!reference) { setQrDataUrl(""); return; }
+    let active = true;
+    QRCode.toDataURL(`MQS-JOB:${reference}`, { width: 160, margin: 1, errorCorrectionLevel: "M" })
+      .then(url => { if (active) setQrDataUrl(url); })
+      .catch(() => { if (active) setQrDataUrl(""); });
+    return () => { active = false; };
+  }, [formData.uniqueId, formData.jobNo]);
   const [isDrawing, setIsDrawing] = useState(false);
   const sigCanvasRef = useRef(null);
 
@@ -213,6 +229,14 @@ export default function JobSheet() {
       amc: choice,
       ...(choice === "YES" ? { mobile: "" } : { uniqueId: "" }),
     }));
+  };
+
+  // Local unique identifier; existing IDs are never overwritten automatically.
+  const generateUniqueId = () => {
+    const random = typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`.toUpperCase();
+    setFormData((prev) => ({ ...prev, uniqueId: prev.uniqueId || `MQ-${random}` }));
   };
 
   const handleFieldChange = (e) => {
@@ -323,6 +347,9 @@ export default function JobSheet() {
     const masters = loadMasters();
     const payload = {
       uniqueId: formData.uniqueId.trim(),
+      amc: formData.amc,
+      amcStartDate: formData.amcStartDate,
+      amcEndDate: formData.amcEndDate,
       mobile: formData.mobile.trim(),
       customerName: formData.customerName.trim(),
       address: normalizeAddressDot(formData.address) || formData.address.trim(),
@@ -347,6 +374,13 @@ export default function JobSheet() {
     if (cleanUid) masters[`uid:${cleanUid}`] = payload;
     if (cleanMob) masters[`mob:${cleanMob}`] = payload;
     saveMasters(masters);
+  };
+
+  // Browser print dialog supports Save as PDF without adding heavy dependencies.
+  const handleDownloadPdf = () => {
+    persistMasterIfPossible();
+    setStatusMessage("Print dialog में Destination: Save as PDF चुनें।");
+    window.print();
   };
 
   const handlePrint = () => {
@@ -384,6 +418,7 @@ export default function JobSheet() {
       formData.staffName ? `Staff: ${formData.staffName}` : null,
       formData.jobNo ? `Job No: ${formData.jobNo}` : null,
       `AMC: ${formData.amc} | Servicing: ${formData.servicing}`,
+      formData.amc === "YES" ? `AMC period: ${formData.amcStartDate || "-"} to ${formData.amcEndDate || "-"}` : null,
       formData.uniqueId ? `Unique ID: ${formData.uniqueId}` : null,
       formData.mobile ? `Mobile: ${formData.mobile}` : null,
       formData.customerName ? `Customer: ${formData.customerName}` : null,
@@ -486,8 +521,18 @@ export default function JobSheet() {
           <button type="button" className="js-print-btn" onClick={handlePrint}>
             Print Job Sheet
           </button>
+          <button type="button" className="js-print-btn" onClick={handleDownloadPdf}>
+            Save Job Sheet PDF
+          </button>
         </div>
       </div>
+
+      {qrDataUrl && (
+        <div className="js-qr-reference" style={{ display: "flex", alignItems: "center", gap: 12, margin: "8px 0", padding: 8 }}>
+          <img src={qrDataUrl} width="90" height="90" alt="Job reference QR code" />
+          <div><strong>JOB QR CODE</strong><div>{formData.uniqueId || formData.jobNo}</div></div>
+        </div>
+      )}
 
       {statusMessage && (
         <div className="js-status-banner no-print">{statusMessage}</div>
@@ -551,6 +596,9 @@ export default function JobSheet() {
                   value={formData.uniqueId}
                   onChange={handleFieldChange}
                 />
+                <button type="button" className="no-print" onClick={generateUniqueId} style={{ marginLeft: 6 }}>
+                  Generate ID
+                </button>
               </div>
             ) : (
               <div className="js-field-row">
@@ -586,6 +634,18 @@ export default function JobSheet() {
               />
             </div>
 
+            {formData.amc === "YES" && (
+              <div className="js-field-row">
+                <label>AMC START :-</label>
+                <input type="date" name="amcStartDate" value={formData.amcStartDate} onChange={handleFieldChange} />
+              </div>
+            )}
+            {formData.amc === "YES" && (
+              <div className="js-field-row">
+                <label>AMC END :-</label>
+                <input type="date" name="amcEndDate" min={formData.amcStartDate || undefined} value={formData.amcEndDate} onChange={handleFieldChange} />
+              </div>
+            )}
             {formData.amc === "YES" && (
               <div className="js-field-row">
                 <label>MOBILE :-</label>

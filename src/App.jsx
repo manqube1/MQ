@@ -92,39 +92,31 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
-const TELEGRAM_BOT_TOKEN = "8692296744:AAEsSO0K5x0yv_gnjljcAYvNCaIauNvCSac";
+const TELEGRAM_BOT_TOKEN = import.meta.env.VITE_TELEGRAM_BOT_TOKEN || "";
 const TELEGRAM_CHAT_ID = "5603316430";
 
 // सभी उपलब्ध प्रोडक्ट्स की मास्टर लिस्ट (Admin द्वारा Staff को असाइन करने के लिए)
 const ALL_ASSIGNABLE_PRODUCTS = [
-  "Split / Window AC",
-  "Inverter AC",
-  "Cassette AC",
-  "Ductable AC",
-  "VRV / VRF System",
-  "AHU Unit",
-  "Chiller Unit",
-  "Refrigerator / Deep Freezer",
-  "Water Cooler",
-  "Cooler",
-  "House Wiring & Panel",
-  "DB / MCB / MCCB Work",
-  "Earthing & Lightning Arrester",
-  "Three Phase Industrial Panel",
-  "Inverter / UPS / Battery Setup",
-  "Pipe Fitting & Leakage Repair",
-  "Sanitary & Bathroom Fitting",
-  "Water Tank Installation",
-  "Boring & Submersible Pump Work",
-  "Drainage & Sewer Line Fitting",
-  "Pressure Pump Installation",
-  "Flooring & Tiling",
-  "Brickwork & Plastering",
-  "RCC Roof & Pillar Casting",
-  "Waterproofing & Leakage Solution",
-  "Foundation & Excavation",
-  "Wall Putty & Painting",
+  "HVAC & Refrigeration",
+  "Electrical",
+  "Plumbing",
+  "Civil",
 ];
+
+// पुराने job records में categoryType न होने पर product से श्रेणी पहचानें।
+const getJobServiceCategory = (job) => {
+  const category = String(job.categoryType || "").trim().toLowerCase();
+  if (category.includes("hvac") || category.includes("refrigeration")) return "HVAC & Refrigeration";
+  if (category.includes("electrical")) return "Electrical";
+  if (category.includes("plumb")) return "Plumbing";
+  if (category.includes("civil")) return "Civil";
+  const product = `${job.productType || ""} ${job.product || ""}`.toLowerCase();
+  if (/ac|air condition|refrigerat|freezer|cooler|chiller|vrf|vrv|ahu|duct|cassette/.test(product)) return "HVAC & Refrigeration";
+  if (/electric|wiring|panel|mcb|mccb|earthing|inverter|ups|battery/.test(product)) return "Electrical";
+  if (/plumb|pipe|sanitary|bathroom|water tank|boring|submersible|drain|sewer|pump/.test(product)) return "Plumbing";
+  if (/civil|floor|tiling|brick|plaster|rcc|waterproof|foundation|excavat|painting|putty/.test(product)) return "Civil";
+  return null;
+};
 
 const HINDI_MONTHS = [
   "जनवरी (January)",
@@ -1055,12 +1047,7 @@ const PrintableJobSheet = ({ job, onClose }) => {
             </tbody>
           </table>
 
-          {job.fieldDetails && Object.keys(job.fieldDetails).length > 0 && (
-            <table className="js-table"><tbody><tr className="js-sec-hdr"><td colSpan="2">{job.productType} — TECHNICAL DETAILS</td></tr>{Object.entries(job.fieldDetails).map(([label,value])=><tr key={label}><td>{label}</td><td>{value || "-"}</td></tr>)}</tbody></table>
-          )}
-          {job.fieldDetails && (job.categoryType !== "HVAC & Refrigeration" || ["AHU Unit","Chiller Unit"].includes(job.productType)) ? (
-            <table className="js-table"><tbody>{[["Fault",job.faultDetails],["Work Done",job.desc],["Status",job.status],["Service Charge",job.serviceCharge],["Total",job.totalAmount],["Remarks",job.note]].map(([label,value])=><tr key={label}><td>{label}</td><td>{value ?? "-"}</td></tr>)}{(job.usedParts || []).map((part,i)=><tr key={i}><td>{part.partName}</td><td>{part.qty} × ₹{part.amount}</td></tr>)}{job.signatureURL && <tr><td>Customer Signature</td><td><img src={job.signatureURL} style={{maxWidth:150}} alt="Customer signature" /></td></tr>}</tbody></table>
-          ) : isFridgeOrWCJob ? (
+          {isFridgeOrWCJob ? (
             <>
               <table className="js-table" style={{ borderTop: "none" }}>
                 <tbody>
@@ -2065,16 +2052,12 @@ export default function App() {
   const [inspectedJob, setInspectedJob] = useState(null);
   const [lastSubmittedJob, setLastSubmittedJob] = useState(null);
 
-  const [jobAmc, setJobAmc] = useState("");
-  const [jobUniqueId, setJobUniqueId] = useState("");
   const [jobCustName, setJobCustName] = useState("");
   const [jobCustAddress, setJobCustAddress] = useState("");
   const [jobCustPhone, setJobCustPhone] = useState("");
   const [billNo, setBillNo] = useState("");
   const [amcDate, setAmcDate] = useState("");
   const [faultDetails, setFaultDetails] = useState("");
-  const [fieldDetails, setFieldDetails] = useState({});
-  const fieldTemplates = {"Split / Window AC": ["AC प्रकार (Split / Window)", "Cooling / airflow test"], "Inverter AC": ["PCB / inverter error code", "Inverter drive status"], "Cassette AC": ["Drain pump / float switch", "Four-way airflow / louver"], "Ductable AC": ["Duct leakage / insulation", "Static pressure / airflow", "Blower / belt condition"], "VRV / VRF System": ["Indoor unit IDs / quantity", "Outdoor module IDs", "Error code / communication", "Refrigerant circuit details"], "AHU Unit": ["AHU model / serial", "Filter / differential pressure", "Blower / belt / bearing", "Airflow / damper", "Inlet / outlet temperature"], "Chiller Unit": ["Chiller model / serial", "Compressor model / serial", "Chilled water inlet / outlet temperature", "Water flow / pump", "Refrigerant pressure / error code"], "Refrigerator / Deep Freezer": ["Cabinet temperature", "Thermostat / defrost", "Door gasket condition"], "Water Cooler": ["Water temperature", "Water leakage / hygiene"], "Cooler": ["Water distribution / cooling test"], "House Wiring & Panel": ["Circuit / location", "Wire size / load", "Panel / protection condition", "Insulation / continuity test"], "DB / MCB / MCCB Work": ["DB location / circuit", "Breaker rating / poles", "Trip / protection test"], "Earthing & Lightning Arrester": ["Electrode / arrester type", "Earth resistance (ohm)", "Continuity / connection condition"], "Three Phase Industrial Panel": ["Panel rating / load", "R/Y/B voltage", "R/Y/B current", "Contactor / overload / protection"], "Inverter / UPS / Battery Setup": ["Inverter / UPS model and serial", "Battery type / capacity / quantity", "Input / output voltage", "Backup / charging test"], "Pipe Fitting & Leakage Repair": ["Pipe material / diameter", "Leak location / repair", "Pressure / leakage test"], "Sanitary & Bathroom Fitting": ["Fixture type / quantity", "Connection / seal condition", "Flow / leakage test"], "Water Tank Installation": ["Tank capacity / material", "Inlet / outlet / overflow", "Support / leakage test"], "Boring & Submersible Pump Work": ["Bore depth / pipe size", "Pump model / serial / HP", "Water discharge / electrical test"], "Drainage & Sewer Line Fitting": ["Pipe diameter / length", "Slope / blockage", "Flow / leakage test"], "Pressure Pump Installation": ["Pump model / serial / HP", "Inlet / outlet pressure", "Pressure switch / flow test"], "Flooring & Tiling": ["Area / dimensions", "Tile / material / quantity", "Level / joints / finish"], "Brickwork & Plastering": ["Area / thickness", "Brick / mortar material", "Level / finish / curing"], "RCC Roof & Pillar Casting": ["Location / dimensions", "Reinforcement / concrete details", "Inspection / curing record"], "Waterproofing & Leakage Solution": ["Leak location / area", "Surface / waterproofing material", "Water test / result"], "Foundation & Excavation": ["Location / depth / dimensions", "Soil / site condition", "Inspection / work progress"], "Wall Putty & Painting": ["Area / surface condition", "Putty / primer / paint", "Coats / finish"]};
 
   const [unitModel, setUnitModel] = useState("");
   const [unitSerial, setUnitSerial] = useState("");
@@ -2150,7 +2133,6 @@ export default function App() {
   const [customerFeedback, setCustomerFeedback] = useState("");
   const [imageFile, setImageFile] = useState(null);
   const [sitePhotos, setSitePhotos] = useState([]);
-  const [stickerBusy, setStickerBusy] = useState(false);
 
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [savedSignatureURL, setSavedSignatureURL] = useState("");
@@ -2556,9 +2538,9 @@ export default function App() {
           s.phone === phone ? { ...s, assignedProducts: productsList } : s
         )
       );
-      alert("✅ स्टाफ के प्रोडक्ट्स सफलतापूर्वक अपडेट हो गए!");
+      alert("✅ स्टाफ की कैटेगरी अपडेट हो गई!");
     } catch (err) {
-      alert("प्रोडक्ट्स सेव करने में त्रुटि: " + err.message);
+      alert("कैटेगरी सेव करने में त्रुटि: " + err.message);
     }
   };
 
@@ -2830,31 +2812,6 @@ export default function App() {
     });
   };
 
-  const scanJobSticker = async (file, slide) => {
-    if (!file || stickerBusy) return;
-    setStickerBusy(true);
-    try {
-      const blob = await compressImage(file);
-      const path = ref(storage, `job_photos/${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`);
-      await uploadBytesResumable(path, blob);
-      const url = await getDownloadURL(path);
-      const item = { name: slide.title, previewUrl: url, uploadedUrl: url, stickerPart: slide.id, model: "", serial: "", capturedAt: new Date().toISOString() };
-      setSitePhotos(prev => [...prev, item]);
-      try {
-        const dataUrl = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
-        const response = await fetch("/api/scan-sticker", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({imageBase64:String(dataUrl).split(",")[1], mimeType:blob.type || "image/jpeg", target:slide.id})});
-        if (!response.ok) throw new Error("Scan unavailable");
-        const result = await response.json();
-        const model = typeof result.model === "string" ? result.model.trim() : "";
-        const serial = typeof result.serial === "string" ? result.serial.trim() : "";
-        if (model) slide.setter(model);
-        if (serial) slide.serial.setter(serial);
-        setSitePhotos(prev => prev.map(p => p.uploadedUrl === url ? {...p, model, serial, rawText: typeof result.rawText === "string" ? result.rawText : ""} : p));
-        if (!model || !serial) alert("फोटो सेव है। जो नंबर नहीं पढ़ा गया उसे हाथ से भरें।");
-      } catch { alert("फोटो सेव है। AI स्कैन उपलब्ध नहीं है, नंबर हाथ से भरें।"); }
-    } catch { alert("फोटो सेव नहीं हुई। इंटरनेट / Storage जांचकर दोबारा फोटो लें।"); }
-    finally { setStickerBusy(false); }
-  };
   const removeSitePhoto = (index) => {
     setSitePhotos((prev) => prev.filter((_, i) => i !== index));
   };
@@ -3236,15 +3193,12 @@ export default function App() {
 
   const resetJobForm = () => {
     setSelectedComplaint(null);
-    setJobAmc("");
-    setJobUniqueId("");
     setJobCustName("");
     setJobCustPhone("");
     setJobCustAddress("");
     setBillNo("");
     setAmcDate("");
     setFaultDetails("");
-    setFieldDetails({});
 
     setUnitModel("");
     setUnitSerial("");
@@ -3336,7 +3290,6 @@ export default function App() {
     setCategoryType(comp.categoryType || "HVAC & Refrigeration");
     setProductType(comp.productType || "Split / Window AC");
     setFaultDetails(comp.faultDetails || comp.desc || "");
-    setFieldDetails({[comp.productType]: comp.fieldDetails || {}});
     setWorkDone(
       comp.productType === "Cooler"
         ? "कूलर जनरल सर्विस एवं केमिकल/पानी से सफाई"
@@ -3375,7 +3328,6 @@ export default function App() {
   };
 
   const handleJobSubmit = () => {
-    if (stickerBusy) return;
     if (!jobCustName || !jobCustPhone) {
       alert("कृपया कस्टमर का नाम और मोबाइल नंबर भरें!");
       setCheckpointStage(null);
@@ -3439,8 +3391,6 @@ export default function App() {
     const updatedRecord = {
       jobSheetNo,
       billNo: billNo || "-",
-      amc: jobAmc,
-      uniqueId: jobUniqueId.trim(),
       amcDate: amcDate || "-",
       customerName: jobCustName,
       customerPhone: jobCustPhone,
@@ -3449,7 +3399,6 @@ export default function App() {
       productType,
       product: "[" + categoryType + "] " + productType,
       faultDetails: faultDetails || workDone || "-",
-      fieldDetails: Object.fromEntries((isAirCoolerSelected ? [] : fieldTemplates[productType] || []).map(label => [label, fieldDetails[productType]?.[label] || ""])),
       desc:
         workDone ||
         (isAirCoolerSelected
@@ -3466,7 +3415,6 @@ export default function App() {
       location: staffGpsLocation,
       photoURL: combinedPhotoUrls[0] || "",
       sitePhotoUrls: combinedPhotoUrls,
-      stickerPhotos: [...(Array.isArray(selectedComplaint?.stickerPhotos) ? selectedComplaint.stickerPhotos : []), ...sitePhotosSnapshot.filter(p => p.stickerPart && p.uploadedUrl).map(p => ({part:p.stickerPart, url:p.uploadedUrl, model:p.model || "", serial:p.serial || "", rawText:p.rawText || "", capturedAt:p.capturedAt || ""}))],
       signatureURL: savedSignatureURL,
 
       unitModel: isFridgeOrWCSelected ? unitModel || "-" : "-",
@@ -3739,14 +3687,11 @@ export default function App() {
     : [];
 
   const filterJobsForCurrentStaff = (jobsArray) => {
-    if (staffAllowedProducts.length === 0) return jobsArray;
+    // No category assignment = no access. Admin can assign one or more categories.
+    if (staffAllowedProducts.length === 0) return [];
     return jobsArray.filter((job) => {
-      const pType = String(job.productType || "").toLowerCase();
-      const pFull = String(job.product || "").toLowerCase();
-      return staffAllowedProducts.some((allowed) => {
-        const aLower = allowed.toLowerCase();
-        return pType === aLower || pFull.includes(aLower);
-      });
+      const category = getJobServiceCategory(job);
+      return category && staffAllowedProducts.includes(category);
     });
   };
 
@@ -3845,14 +3790,14 @@ export default function App() {
   const buildAllSlides = () => {
     const slides = [
       {
-        id: "amcChoice", title: "क्या AMC है? (AMC YES / NO)", type: "choice",
-        options: [{value: "YES", label: "YES"}, {value: "NO", label: "NO"}],
-        value: jobAmc, onSelect: (val) => { setJobAmc(val); setJobUniqueId(""); },
+        id: "custName",
+        title: "ग्राहक / संस्था का नाम लिखें (Customer Name)",
+        type: "text",
+        placeholder: "जैसे: Green Leaf Enterprises / रेलवे ऑफिस / ग्राहक का नाम",
+        value: jobCustName,
+        setter: setJobCustName,
+        required: true,
       },
-      ...(jobAmc === "YES" ? [{
-        id: "uniqueId", title: "यूनिक ID नंबर दर्ज करें (Unique ID)", type: "text",
-        placeholder: "Unique ID", value: jobUniqueId, setter: setJobUniqueId, required: true,
-      }] : []),
       {
         id: "custPhone",
         title: "संपर्क एवं मोबाइल नंबर दर्ज करें (Mobile No.)",
@@ -3861,15 +3806,6 @@ export default function App() {
         placeholder: "10 अंकों का मोबाइल नंबर",
         value: jobCustPhone,
         setter: setJobCustPhone,
-        required: true,
-      },
-      {
-        id: "custName",
-        title: "ग्राहक / संस्था का नाम लिखें (Customer Name)",
-        type: "text",
-        placeholder: "जैसे: Green Leaf Enterprises / रेलवे ऑफिस / ग्राहक का नाम",
-        value: jobCustName,
-        setter: setJobCustName,
         required: true,
       },
       {
@@ -4219,7 +4155,7 @@ export default function App() {
           onSelect: setCoolerBodyPaint,
         }
       );
-    } else if (categoryType === "HVAC & Refrigeration" && !["AHU Unit", "Chiller Unit"].includes(productType)) {
+    } else {
       slides.push(
         {
           id: "indoorModel",
@@ -4506,10 +4442,6 @@ export default function App() {
       }
     }
 
-    (isAirCoolerSelected ? [] : fieldTemplates[productType] || []).forEach((label, i) => {
-      slides.push({id: `field_${i}`, title: label, type: "fieldDetail", placeholder: "विवरण दर्ज करें / Enter details", value: fieldDetails[productType]?.[label] || "", setter: value => setFieldDetails(prev => ({...prev, [productType]: {...prev[productType], [label]: value}}))});
-    });
-
     // भाग 1: किया गया कार्य
     slides.push({
       id: "workDoneOnly",
@@ -4550,53 +4482,15 @@ export default function App() {
       type: "statusSignStep",
     });
 
-    const pairs = {unitModel:"unitSerial", compModel:"compSerial", indoorModel:"indoorSerial", outdoorModel:"outdoorSerial", compressorModel:"compressorSerial", indoorMotorModel:"indoorMotorSerial", outdoorMotorModel:"outdoorMotorSerial"};
-    const serialIds = new Set(Object.values(pairs));
-    return slides.filter(x => !serialIds.has(x.id)).map(x => pairs[x.id] && slides.find(y => y.id === pairs[x.id]) ? {...x, type:"stickerPair", serial:slides.find(y => y.id === pairs[x.id])} : x);
+    return slides;
   };
 
   const allJobSlides = buildAllSlides();
   const safeSlideIndex = Math.min(slideIndex, allJobSlides.length - 1);
   const currentSlide = allJobSlides[safeSlideIndex];
-  const firstBoundary = allJobSlides.findIndex(s => s.id === "amcDate") + 1;
-  const secondBoundary = Math.min(firstBoundary + 10, allJobSlides.length - 2);
-  const lookupJobMaster = () => {
-    const norm = v => String(v || "").trim().toLowerCase().replace(/\s+/g, "");
-    const byId = jobAmc === "YES";
-    const key = norm(byId ? jobUniqueId : jobCustPhone);
-    let local = [];
-    try { local = Object.values(JSON.parse(localStorage.getItem("mq_jobsheet_master_v2") || "{}")); } catch {}
-    const matches = [...jobSheets, ...local].filter(x => x && norm(byId ? x.uniqueId : (x.customerPhone || x.mobile)) === key);
-    const valid = v => v != null && String(v).trim() !== "" && v !== "-";
-    const fields = ["unitModel","unitSerial","indoorModel","indoorSerial","outdoorModel","outdoorSerial","compressorModel","compressorSerial","indoorMotorModel","indoorMotorSerial","outdoorMotorModel","outdoorMotorSerial"];
-    const distinct = new Map();
-    for (const x of matches) {
-      if (!byId && !fields.some(f => valid(x[f])) && !valid(x.uniqueId)) continue;
-      const k = JSON.stringify([norm(x.uniqueId), ...fields.map(f => norm(valid(x[f]) ? x[f] : ""))]);
-      if (!distinct.has(k)) distinct.set(k,x);
-    }
-    const records = [...distinct.values()];
-    if (!records.length) { if (byId) { alert("Unique ID का रिकॉर्ड नहीं मिला। सही ID दर्ज करें।"); return false; } return true; }
-    let record = records[0];
-    if (records.length > 1) {
-      const choice = window.prompt("सही मशीन का नंबर चुनें:\n" + records.map((x,i) => `${i+1}. ${x.customerName || ""} | ${x.uniqueId || ""} | ${x.indoorModel || x.unitModel || x.productType || ""} | ${x.indoorSerial || x.unitSerial || ""}`).join("\n"));
-      if (!choice || !/^\d+$/.test(choice) || !records[Number(choice)-1]) return false;
-      record = records[Number(choice)-1];
-    }
-    const setters = [setUnitModel,setUnitSerial,setIndoorModel,setIndoorSerial,setOutdoorModel,setOutdoorSerial,setCompressorModel,setCompressorSerial,setIndoorMotorModel,setIndoorMotorSerial,setOutdoorMotorModel,setOutdoorMotorSerial];
-    fields.forEach((f,i) => setters[i](valid(record[f]) ? String(record[f]) : ""));
-    if (valid(record.customerName)) setJobCustName(record.customerName);
-    if (valid(record.customerAddress || record.address)) setJobCustAddress(record.customerAddress || record.address);
-    if (valid(record.customerPhone || record.mobile)) setJobCustPhone(record.customerPhone || record.mobile);
-    if (valid(record.uniqueId)) setJobUniqueId(record.uniqueId);
-    if (valid(record.categoryType)) setCategoryType(record.categoryType);
-    if (valid(record.productType)) setProductType(record.productType);
-    return true;
-  };
 
   const getSlideDisplayValue = (slide) => {
     if (!slide) return "-";
-    if (slide.type === "stickerPair") return `Model: ${slide.value || "-"} | Serial: ${slide.serial.value || "-"}`;
     if (slide.type === "faultStep") {
       const wt =
         isAirCoolerSelected && coolerWorkTypes.length > 0
@@ -4630,9 +4524,9 @@ export default function App() {
     const workBillingIdx = allJobSlides.findIndex(
       (s) => s.id === "workBilling"
     );
-    if (idx === firstBoundary - 1) {
+    if (idx === 4) {
       setCheckpointStage(1);
-    } else if (idx === secondBoundary - 1) {
+    } else if (idx === 14) {
       setCheckpointStage(2);
     } else if (idx === workBillingIdx) {
       setCheckpointStage(3);
@@ -4642,15 +4536,12 @@ export default function App() {
   };
 
   const goNextSlide = () => {
-    if (stickerBusy) return;
-    if (currentSlide?.id === "amcChoice" && !jobAmc) { alert("AMC YES / NO चुनें!"); return; }
-    if (currentSlide?.id === "uniqueId" && (!jobUniqueId.trim() || !lookupJobMaster())) return;
     if (currentSlide?.required) {
       if (currentSlide.id === "custName" && !jobCustName.trim()) {
         alert("कृपया कस्टमर का नाम लिखें!");
         return;
       }
-      if (currentSlide.id === "custPhone" && !/^\d{10}$/.test(jobCustPhone.trim())) {
+      if (currentSlide.id === "custPhone" && jobCustPhone.trim().length < 10) {
         alert("कृपया सही 10 अंकों का मोबाइल नंबर लिखें!");
         return;
       }
@@ -4659,17 +4550,15 @@ export default function App() {
         return;
       }
     }
-    if (currentSlide?.id === "custPhone" && jobAmc === "NO" && !lookupJobMaster()) return;
     advanceAfterIndex(safeSlideIndex);
   };
 
   const goPrevSlide = () => {
-    if (stickerBusy) return;
-    if (safeSlideIndex === firstBoundary) {
+    if (safeSlideIndex === 5) {
       setCheckpointStage(1);
       return;
     }
-    if (safeSlideIndex === secondBoundary) {
+    if (safeSlideIndex === 15) {
       setCheckpointStage(2);
       return;
     }
@@ -4688,8 +4577,8 @@ export default function App() {
   const handleContinueFromSummary = () => {
     const stage = checkpointStage;
     setCheckpointStage(null);
-    if (stage === 1) setSlideIndex(firstBoundary);
-    else if (stage === 2) setSlideIndex(secondBoundary);
+    if (stage === 1) setSlideIndex(5);
+    else if (stage === 2) setSlideIndex(15);
     else if (stage === 3) {
       const finalIdx = allJobSlides.findIndex((s) => s.id === "statusSign");
       setSlideIndex(finalIdx >= 0 ? finalIdx : allJobSlides.length - 1);
@@ -4765,10 +4654,10 @@ export default function App() {
             }}
           >
             <h3 style={{ margin: "0 0 4px 0", color: "#0f766e", fontSize: "17px" }}>
-              📦 {editingStaffProducts.name} — Products चुनें
+              📦 {editingStaffProducts.name} — Categories चुनें
             </h3>
             <p style={{ margin: "0 0 12px 0", fontSize: "12px", color: "#475569" }}>
-              जिन प्रोडक्ट्स पर आप टिक करेंगे, इस स्टाफ को केवल उन्हीं प्रोडक्ट्स की कम्प्लेंट व जॉब्स दिखेंगी (ताकि लिस्ट लंबी न हो)।
+              स्टाफ को केवल चुनी हुई सर्विस कैटेगरी की शिकायतें और जॉब्स दिखेंगी।
             </p>
 
             <div
@@ -5699,7 +5588,7 @@ export default function App() {
                           marginTop: "2px",
                         }}
                       >
-                        📦 Assigned Products: {staffAllowedProducts.join(", ")}
+                        📦 Assigned Categories: {staffAllowedProducts.join(", ")}
                       </div>
                     )}
                   </div>
@@ -6221,9 +6110,9 @@ export default function App() {
                           }}
                         >
                           {checkpointStage === 1 &&
-                            `✅ चरण 1 पूर्ण • पॉइंट 1 से ${firstBoundary} तक की समरी`}
+                            "✅ चरण 1 पूर्ण • पॉइंट 1 से 5 तक की समरी"}
                           {checkpointStage === 2 &&
-                            `✅ चरण 2 पूर्ण • पॉइंट 1 से ${secondBoundary} तक की पूरी समरी`}
+                            "✅ चरण 2 पूर्ण • पॉइंट 1 से 15 तक की पूरी समरी"}
                           {checkpointStage === 3 &&
                             "✅ चरण 3 पूर्ण • पॉइंट 1 से स्पेयर पार्ट्स तक की पूरी समरी"}
                         </div>
@@ -6250,9 +6139,9 @@ export default function App() {
                         {(() => {
                           const endSliceIndex =
                             checkpointStage === 1
-                              ? firstBoundary
+                              ? 5
                               : checkpointStage === 2
-                              ? secondBoundary
+                              ? 15
                               : allJobSlides.findIndex(
                                   (s) => s.id === "workBilling"
                                 ) + 1;
@@ -6345,8 +6234,8 @@ export default function App() {
                             boxShadow: "0 4px 12px rgba(22,101,52,0.25)",
                           }}
                         >
-                          {checkpointStage === 1 && `आगे बढ़ें (पॉइंट ${firstBoundary+1} से) →`}
-                          {checkpointStage === 2 && `आगे बढ़ें (पॉइंट ${secondBoundary+1} से) →`}
+                          {checkpointStage === 1 && "आगे बढ़ें (पॉइंट 6 से) →"}
+                          {checkpointStage === 2 && "आगे बढ़ें (पॉइंट 16 से) →"}
                           {checkpointStage === 3 &&
                             "आगे बढ़ें (फोटो व हस्ताक्षर) →"}
                         </button>
@@ -6357,18 +6246,13 @@ export default function App() {
                       <div>
                         <div
                           style={{
-                            display: "grid",
-                            gridTemplateColumns: "56px minmax(0, 1fr) 56px",
-                            width: "100vw",
-                            position: "relative",
-                            left: "50%",
-                            transform: "translateX(-50%)",
-                            boxSizing: "border-box",
+                            display: "flex",
+                            justifyContent: "space-between",
                             alignItems: "center",
                             background: "#ffffff",
                             border: "2px solid #cbd5e1",
                             borderRadius: "12px",
-                            padding: "10px calc(10mm - 2px)",
+                            padding: "10px 14px",
                             marginBottom: "10px",
                           }}
                         >
@@ -6404,7 +6288,7 @@ export default function App() {
                             ←
                           </button>
 
-                          <div style={{ textAlign: "center", minWidth: 0, overflowWrap: "anywhere" }}>
+                          <div style={{ textAlign: "center" }}>
                             <div
                               style={{
                                 fontSize: "18px",
@@ -6421,11 +6305,11 @@ export default function App() {
                                 fontWeight: "bold",
                               }}
                             >
-                              {safeSlideIndex < firstBoundary
-                                ? `चरण 1 (1–${firstBoundary})`
-                                : safeSlideIndex < secondBoundary
-                                ? `चरण 2 (${firstBoundary+1}–${secondBoundary})`
-                                : `चरण 3 (${secondBoundary+1} से स्पेयर पार्ट्स तक)`}
+                              {safeSlideIndex < 5
+                                ? "चरण 1 (1–5)"
+                                : safeSlideIndex < 15
+                                ? "चरण 2 (6–15)"
+                                : "चरण 3 (16 से स्पेयर पार्ट्स तक)"}
                             </div>
                           </div>
 
@@ -6470,11 +6354,6 @@ export default function App() {
                             display: "flex",
                             flexDirection: "column",
                             justifyContent: "space-between",
-                            width: "100%",
-                            height: "clamp(320px, 62vh, 560px)",
-                            boxSizing: "border-box",
-                            overflowY: "auto",
-                            overflowX: "hidden",
                             boxShadow: "0 6px 18px rgba(0,0,0,0.06)",
                           }}
                         >
@@ -6531,31 +6410,15 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  {safeSlideIndex === firstBoundary - 1
-                                    ? `1 से ${firstBoundary} की पूरी समरी देखें →`
-                                    : safeSlideIndex === secondBoundary - 1
-                                    ? `1 से ${secondBoundary} की पूरी समरी देखें →`
+                                  {safeSlideIndex === 4
+                                    ? "1 से 5 की पूरी समरी देखें →"
+                                    : safeSlideIndex === 14
+                                    ? "1 से 15 की पूरी समरी देखें →"
                                     : "आगे बढ़ें →"}
                                 </button>
                               </div>
                             )}
 
-                            {currentSlide.type === "fieldDetail" && (
-                              <div style={{display:"flex",flexDirection:"column",gap:14}}>
-                                <textarea rows="3" style={largeSlideInputStyle} placeholder={currentSlide.placeholder} value={currentSlide.value} onChange={e=>currentSlide.setter(e.target.value)} />
-                                <label style={{padding:14,border:"1px solid #166534",borderRadius:10,textAlign:"center"}}>📷 फोटो खींचें<input type="file" accept="image/*" capture="environment" style={{display:"block",width:"100%"}} onChange={e=>{handleSitePhotosChange(e);e.target.value="";}} /></label>
-                                <button type="button" onClick={goNextSlide} style={{padding:16,background:"#166534",color:"white",border:0,borderRadius:10,fontSize:18,fontWeight:"bold"}}>आगे बढ़ें →</button>
-                              </div>
-                            )}
-                            {currentSlide.type === "stickerPair" && (
-                              <div style={{display:"flex",flexDirection:"column",gap:14}}>
-                                <input style={largeSlideInputStyle} placeholder={currentSlide.placeholder} value={currentSlide.value} onChange={e=>currentSlide.setter(e.target.value)} />
-                                <input style={largeSlideInputStyle} placeholder={currentSlide.serial.placeholder} value={currentSlide.serial.value} onChange={e=>currentSlide.serial.setter(e.target.value)} />
-                                <label style={{padding:14,border:"1px solid #166534",borderRadius:10,textAlign:"center",cursor:"pointer"}}>{stickerBusy ? "फोटो सेव / स्कैन हो रही है..." : "📷 फोटो खींचें (AI Scan)"}<input type="file" accept="image/*" capture="environment" disabled={stickerBusy} style={{display:"block",width:"100%"}} onChange={e=>{const file=e.target.files?.[0]; e.target.value=""; scanJobSticker(file,currentSlide);}} /></label>
-                                {sitePhotos.filter(p=>p.stickerPart===currentSlide.id).map(p=><img key={p.uploadedUrl} src={p.uploadedUrl} alt={p.name} style={{maxWidth:"100%",maxHeight:180,objectFit:"contain"}} />)}
-                                <button type="button" disabled={stickerBusy} onClick={goNextSlide} style={{padding:16,background:"#166534",color:"white",border:0,borderRadius:10,fontSize:18,fontWeight:"bold"}}>आगे बढ़ें →</button>
-                              </div>
-                            )}
                             {currentSlide.type === "textarea" && (
                               <div
                                 style={{
@@ -6589,10 +6452,10 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  {safeSlideIndex === firstBoundary - 1
-                                    ? `1 से ${firstBoundary} की पूरी समरी देखें →`
-                                    : safeSlideIndex === secondBoundary - 1
-                                    ? `1 से ${secondBoundary} की पूरी समरी देखें →`
+                                  {safeSlideIndex === 4
+                                    ? "1 से 5 की पूरी समरी देखें →"
+                                    : safeSlideIndex === 14
+                                    ? "1 से 15 की पूरी समरी देखें →"
                                     : "आगे बढ़ें →"}
                                 </button>
                               </div>
@@ -8979,7 +8842,7 @@ export default function App() {
                           color: "#0f766e",
                         }}
                       >
-                        👷 अधिकृत स्टाफ लिस्ट &amp; Assigned Products
+                        👷 अधिकृत स्टाफ लिस्ट &amp; Assigned Categories
                       </h4>
 
                       <form
@@ -9087,10 +8950,10 @@ export default function App() {
                                   }}
                                 >
                                   {assignedList.length > 0
-                                    ? `📦 ${assignedList.length} Products: ${assignedList.join(
+                                    ? `📂 ${assignedList.length} Categories: ${assignedList.join(
                                         ", "
                                       )}`
-                                    : "📦 सभी Products (No Filter)"}
+                                    : "कोई कैटेगरी नहीं (शिकायतें नहीं दिखेंगी)"}
                                 </div>
                               </div>
                               <div style={{ display: "flex", gap: "6px" }}>
@@ -9114,7 +8977,7 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  📦 Products
+                                  📂 Categories
                                 </button>
                                 <button
                                   type="button"
