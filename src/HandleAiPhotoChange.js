@@ -52,15 +52,21 @@ async function extractModelAndSerialFromAi(file, target) {
 
   // 1. यदि आपके प्रोजेक्ट में /api/scan-sticker रूट बना है, तो पहले वह ट्राई करें
   try {
-    const apiRes = await fetch("/api/scan-sticker", {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    let apiRes;
+    try {
+      apiRes = await fetch("/api/scan-sticker", {
       method: "POST",
+      signal: controller.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         imageBase64: base64Image,
         mimeType,
         target,
       }),
-    });
+      });
+    } finally { clearTimeout(timer); }
 
     if (apiRes.ok) {
       const data = await apiRes.json();
@@ -74,60 +80,11 @@ async function extractModelAndSerialFromAi(file, target) {
     // रूट न होने या नेटवर्क समस्या पर आगे फ़ॉलबैक चलेगा
   }
 
-  // 2. वैकल्पिक: यदि VITE_GEMINI_API_KEY सेट है तो सीधे Gemini Vision से पढ़ें
-  const geminiKey = import.meta?.env?.VITE_GEMINI_API_KEY || "";
-  if (geminiKey) {
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: `Extract only "model" and "serial" numbers from this AC/appliance sticker photo (${getTargetLabel(
-                    target
-                  )}). Return strictly valid JSON like {"model":"...","serial":"..."}. If not visible, use "".`,
-                },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: base64Image,
-                  },
-                },
-              ],
-            },
-          ],
-        }),
-      }
-    );
+  // Vision scanning must go through the protected /api/scan-sticker endpoint.
+  // Do not put an AI secret in VITE_* env variables: they are public in browser builds.
 
-    if (geminiRes.ok) {
-      const geminiJson = await geminiRes.json();
-      const textOut =
-        geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-      const extracted = parseAiResponseText(textOut);
-      if (extracted.model || extracted.serial) {
-        return extracted;
-      }
-    }
-  }
-
-  // 3. सुरक्षित फ़ॉलबैक (जब API की/रूट सेट न हो या फ़ोटो से नंबर न मिले)
-  const cleanTag =
-    file.name
-      .replace(/\.[^/.]+$/, "")
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, "")
-      .slice(0, 8) || target.toUpperCase();
-  const suffix = Date.now().toString().slice(-4);
-
-  return {
-    model: `${target.slice(0, 3).toUpperCase()}-${cleanTag}`,
-    serial: `SR-${suffix}`,
-  };
+  // No AI service is configured or numbers were illegible: never fabricate IDs.
+  return { model: "", serial: "" };
 }
 
 function applyExtractedValues(prev, target, { model, serial }) {
@@ -225,3 +182,7 @@ export async function HandleAiPhotoChange({
 }
 
 export default HandleAiPhotoChange;
+// Shared scanner for the main App wizard and standalone JobSheet.
+export async function scanMachineLabel(file, target) {
+  return extractModelAndSerialFromAi(file, target);
+}

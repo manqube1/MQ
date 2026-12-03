@@ -6,7 +6,8 @@ const FIRM_NAME = "Hindustan Refrigeration Service";
 
 const SUB_OPTIONS_BY_CATEGORY = {
   "HVAC & Refrigeration": [
-    { value: "Split / Window AC", label: "Split / Window AC" },
+    { value: "Split AC", label: "Split AC" },
+    { value: "Window AC", label: "Window AC" },
     { value: "Inverter AC", label: "Inverter AC" },
     { value: "Cassette AC", label: "Cassette AC (कैसेट एसी)" },
     { value: "Ductable AC", label: "Ductable AC (डक्टेबल एसी)" },
@@ -57,7 +58,7 @@ export default function CustomerPortal({
   const [customerName, setCustomerName] = useState("");
   const [address, setAddress] = useState("");
   const [categoryType, setCategoryType] = useState("HVAC & Refrigeration");
-  const [productType, setProductType] = useState("Split / Window AC");
+  const [productType, setProductType] = useState("Split AC");
   const [complaintText, setComplaintText] = useState("");
   const [photos, setPhotos] = useState([]);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);

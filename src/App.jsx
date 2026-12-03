@@ -25,6 +25,7 @@ import {
   getDownloadURL,
 } from "firebase/storage";
 import JobSheet from "./JobSheet";
+import { scanMachineLabel } from "./HandleAiPhotoChange";
 import QRCode from "qrcode";
 
 // Show only an ID actually stored on this job; never infer one from complaint numbers.
@@ -264,6 +265,25 @@ const createEmptyPart = () => ({
 });
 
 // The part photograph belongs to the specific part, not to the entire job.
+const MachinePhotoEvidence = ({ job }) => {
+  const photos = Object.entries(job?.machinePhotoUrls || {}).filter(([,url]) => typeof url === "string" && url.startsWith("https://"));
+  if (!photos.length) return null;
+  const captions = {unitModel:"Unit",compModel:"Compressor",indoorModel:"Indoor",outdoorModel:"Outdoor",compressorModel:"Compressor",indoorMotorModel:"Indoor Motor",outdoorMotorModel:"Outdoor Motor"};
+  return (
+    <div style={{marginTop:8,padding:8,border:"1px solid #cbd5e1",borderRadius:6}}>
+      <strong>मशीन पहचान की फोटो (Unique ID: {job.uniqueId || "उपलब्ध नहीं"})</strong>
+      <div style={{display:"flex",flexWrap:"wrap",gap:10,marginTop:6}}>
+        {photos.map(([key,url]) => (
+          <a key={key} href={url} target="_blank" rel="noopener noreferrer" style={{fontSize:12,maxWidth:130}}>
+            <img src={url} loading="lazy" alt={captions[key] || key} style={{width:100,height:85,objectFit:"contain",borderRadius:4}}/>
+            <div>{captions[key] || key} · फोटो देखें</div>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const PartPhotoEvidence = ({ job }) => {
   const parts = Array.isArray(job?.usedParts) ? job.usedParts.filter(p => p.photoUrl) : [];
   if (!parts.length) return null;
@@ -1282,6 +1302,7 @@ const PrintableJobSheet = ({ job, onClose }) => {
                         )
                       )}
                       <PartPhotoEvidence job={job} />
+                      <MachinePhotoEvidence job={job} />
                       {serviceChargeVal > 0 && (
                         <div style={{ marginTop: "4px" }}>
                           <strong>Service Charge:</strong> ₹
@@ -1527,6 +1548,7 @@ const PrintableJobSheet = ({ job, onClose }) => {
                         )
                       )}
                       <PartPhotoEvidence job={job} />
+                      <MachinePhotoEvidence job={job} />
                       {serviceChargeVal > 0 && (
                         <div style={{ marginTop: "3px" }}>
                           <strong>Service Charge:</strong> ₹
@@ -2176,6 +2198,7 @@ export default function App() {
         tx.set(masterRef, {
           customerName:record.customerName||"",mobile:record.customerPhone||"",
           address:record.customerAddress||"",lastJobSheetNo:complaintNo,
+          ...(Object.keys(record.machinePhotoUrls || {}).length ? {machinePhotoUrls: record.machinePhotoUrls} : {}),
           updatedAt:serverTimestamp()
         }, {merge:true});
         return merged;
@@ -2204,6 +2227,7 @@ export default function App() {
         compressorModel:record.compressorModel||"",compressorSerial:record.compressorSerial||"",
         indoorMotorModel:record.indoorMotorModel||"",indoorMotorSerial:record.indoorMotorSerial||"",
         outdoorMotorModel:record.outdoorMotorModel||"",outdoorMotorSerial:record.outdoorMotorSerial||"",
+        machinePhotoUrls: record.machinePhotoUrls || {},
         createdAt:serverTimestamp(),updatedAt:serverTimestamp()
       });
       tx.set(linkRef,{uniqueId:generated,sourceJobSheetNo:complaintNo,createdAt:serverTimestamp()});
@@ -2442,6 +2466,10 @@ export default function App() {
   const [usedParts, setUsedParts] = useState([createEmptyPart()]);
   const partPhotoUploadsRef = useRef({});
   const partPhotoUrlsRef = useRef({});
+  const machinePhotoUploadsRef = useRef({});
+  const machinePhotoUrlsRef = useRef({});
+  const [machinePhotoStatus, setMachinePhotoStatus] = useState({});
+  const [machineScanStatus, setMachineScanStatus] = useState({});
   const [serviceChargeInput, setServiceChargeInput] = useState("");
 
   const [jobStatusType, setJobStatusType] = useState("Completed");
@@ -3133,6 +3161,55 @@ export default function App() {
     partPhotoUploadsRef.current[rowId] = uploadPromise;
   };
 
+  // Label photographs are read in memory, never uploaded as machine evidence.
+  // Scanning is non-blocking: staff can enter details / move forward immediately.
+  const handleMachineLabelScan = async (slide, event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const id = slide.id;
+    setMachineScanStatus(prev => ({ ...prev, [id]: "नेमप्लेट पढ़ी जा रही है… आप आगे काम कर सकते हैं।" }));
+    try {
+      const result = await scanMachineLabel(file, id);
+      if (result.model) slide.setModel(result.model);
+      if (result.serial) slide.setSerial(result.serial);
+      setMachineScanStatus(prev => ({...prev, [id]: result.model || result.serial
+        ? "नंबर मिले हैं। कृपया जाँच लें; गलत हों तो सुधारें।"
+        : "नंबर नहीं पढ़े जा सके। हाथ से भरें; कोई नकली नंबर नहीं बनाया गया।" }));
+    } catch (err) {
+      setMachineScanStatus(prev => ({ ...prev, [id]: "स्कैन उपलब्ध नहीं है। नंबर हाथ से भरें।" }));
+    }
+  };
+
+  const handleWholeMachinePhoto = (slideId, event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      alert("पूरी मशीन की फोटो चुनें।"); return;
+    }
+    const task = (async () => {
+      try {
+        setMachinePhotoStatus(prev => ({...prev, [slideId]: "फोटो अपलोड हो रही है…"}));
+        const blob = await compressImage(file);
+        if (!blob) throw new Error("Compression failed");
+        const storageRef = ref(storage, `machine_photos/${slideId}_${Date.now()}_${Math.random().toString(36).slice(2,8)}.jpg`);
+        await uploadBytesResumable(storageRef, blob, { contentType: "image/jpeg" });
+        const url = await getDownloadURL(storageRef);
+        machinePhotoUrlsRef.current[slideId] = url;
+        setMachinePhotoStatus(prev => ({...prev, [slideId]: "मशीन की फोटो अपलोड हो गई ✓"}));
+        return url;
+      } catch (err) {
+        setMachinePhotoStatus(prev => ({...prev, [slideId]: "अपलोड फेल हुआ। दोबारा फोटो लें।"}));
+        throw err;
+      } finally {
+        if (machinePhotoUploadsRef.current[slideId] === task) delete machinePhotoUploadsRef.current[slideId];
+      }
+    })();
+    task.catch(() => {});
+    machinePhotoUploadsRef.current[slideId] = task;
+  };
+
   const isUsedPartSelected = String(sparePartOption || "").includes("Used Part");
 
   const usedPartsTotal = isUsedPartSelected
@@ -3329,20 +3406,6 @@ export default function App() {
     e.preventDefault();
     if (!custNameInput.trim() || !custAddressInput.trim()) {
       alert("कृपया कस्टमर का पूरा नाम और पता दर्ज करें!");
-      return;
-    }
-
-    // A job must not report success while its selected evidence photo is missing.
-    const photoTasks = Object.values(partPhotoUploadsRef.current);
-    if (photoTasks.length) {
-      const results = await Promise.allSettled(photoTasks);
-      if (results.some(r => r.status === "rejected")) {
-        alert("किसी स्पेयर पार्ट की फोटो अपलोड नहीं हुई। उस पार्ट की फोटो दोबारा लें, फिर जॉब सेव करें।");
-        return;
-      }
-    }
-    if (usedParts.some(p => p.previewUrl && !partPhotoUrlsRef.current[p.rowId])) {
-      alert("स्पेयर पार्ट की फोटो अपलोड नहीं हुई। कृपया फोटो दोबारा लें।");
       return;
     }
 
@@ -3647,6 +3710,10 @@ export default function App() {
     setUsedParts([createEmptyPart()]);
     partPhotoUploadsRef.current = {};
     partPhotoUrlsRef.current = {};
+    machinePhotoUploadsRef.current = {};
+    machinePhotoUrlsRef.current = {};
+    setMachinePhotoStatus({});
+    setMachineScanStatus({});
     setServiceChargeInput("");
     setJobNote("");
     setCustomerFeedback("");
@@ -3763,6 +3830,29 @@ export default function App() {
       return;
     }
 
+    // Wait only at final save, never while the staff fills the form.
+    const machineUploads = Object.values(machinePhotoUploadsRef.current);
+    if (machineUploads.length) {
+      const status = await Promise.allSettled(machineUploads);
+      if (status.some(x => x.status === "rejected")) {
+        alert("मशीन की पहचान वाली फोटो अपलोड नहीं हुई। फोटो दोबारा लें और सेव करें।");
+        return;
+      }
+    }
+    // A job must not report success while its selected evidence photo is missing.
+    const photoTasks = Object.values(partPhotoUploadsRef.current);
+    if (photoTasks.length) {
+      const results = await Promise.allSettled(photoTasks);
+      if (results.some(r => r.status === "rejected")) {
+        alert("किसी स्पेयर पार्ट की फोटो अपलोड नहीं हुई। उस पार्ट की फोटो दोबारा लें, फिर जॉब सेव करें।");
+        return;
+      }
+    }
+    if (usedParts.some(p => p.previewUrl && !partPhotoUrlsRef.current[p.rowId])) {
+      alert("स्पेयर पार्ट की फोटो अपलोड नहीं हुई। कृपया फोटो दोबारा लें।");
+      return;
+    }
+
     const now = new Date();
     const day = String(now.getDate()).padStart(2, "0");
     const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -3784,6 +3874,32 @@ export default function App() {
           photoUrl: partPhotoUrlsRef.current[p.rowId] || p.photoUrl || "",
         }))
       : [];
+
+    // Keep identity photos only for units that still lack one or both numbers.
+    const machineFields = {
+      unitModel: [unitModel, unitSerial], compModel: [compressorModel, compressorSerial],
+      indoorModel: [indoorModel, indoorSerial], outdoorModel: [outdoorModel, outdoorSerial],
+      compressorModel: [compressorModel, compressorSerial],
+      indoorMotorModel: [indoorMotorModel, indoorMotorSerial],
+      outdoorMotorModel: [outdoorMotorModel, outdoorMotorSerial],
+    };
+    const retainedMachinePhotos = Object.fromEntries(Object.entries(machinePhotoUrlsRef.current)
+      .filter(([key]) => !machineFields[key] || machineFields[key].some(value => !String(value || "").trim())));
+
+    // Required machine identity: when a primary unit has incomplete numbers,
+    // keep a full-unit photograph. Other components are optional unless identified.
+    const primaryMachineKeys = isFridgeOrWCSelected ? ["unitModel"] :
+      categoryType === "HVAC & Refrigeration" ? ["indoorModel", "outdoorModel"] : [];
+    const missingPhotoKeys = Object.entries(machineFields).filter(([key, pair]) => {
+      const values = pair.map(v => String(v || "").trim()).filter(v => v && v !== "-");
+      const incomplete = values.length < 2;
+      const relevant = primaryMachineKeys.includes(key) || values.length > 0;
+      return incomplete && relevant && !retainedMachinePhotos[key];
+    }).map(([key]) => key);
+    if (missingPhotoKeys.length) {
+      alert("मॉडल या सीरियल नंबर अधूरा है। पूरी मशीन की पहचान वाली फोटो लें: " + missingPhotoKeys.join(", "));
+      return;
+    }
 
     const sitePhotosSnapshot = [...sitePhotos];
     const uploadedPhotoUrls = sitePhotosSnapshot
@@ -3841,6 +3957,7 @@ export default function App() {
       location: staffGpsLocation,
       photoURL: combinedPhotoUrls[0] || "",
       sitePhotoUrls: combinedPhotoUrls,
+      machinePhotoUrls: retainedMachinePhotos,
       signatureURL: savedSignatureURL,
 
       unitModel: isFridgeOrWCSelected ? unitModel || "-" : "-",
@@ -6864,10 +6981,20 @@ export default function App() {
                                     onChange={e=>currentSlide.setSerial(e.target.value)} placeholder="Serial number" />
                                 </label>
                                 <label style={{display:"grid",gap:"6px"}}>
-                                  मॉडल/सीरियल प्लेट की फोटो लें
+                                  📷 नेमप्लेट स्कैन करें (फोटो सेव नहीं होगी)
                                   <input type="file" accept="image/*" capture="environment"
-                                    onChange={e=>{if(e.target.files?.length){handleSitePhotosChange(e);setStaffMasterMessage("फोटो Job Sheet में जोड़ी गई है। AI OCR अभी कनेक्ट नहीं है; मॉडल और सीरियल नंबर जाँचकर भरें।");}}} />
+                                    onChange={e => handleMachineLabelScan(currentSlide, e)} />
                                 </label>
+                                {machineScanStatus[currentSlide.id] && <div role="status" style={{color:"#1e40af",fontSize:13}}>{machineScanStatus[currentSlide.id]}</div>}
+                                {(!String(currentSlide.modelValue || "").trim() || !String(currentSlide.serialValue || "").trim()) && (
+                                  <label style={{display:"grid",gap:"6px"}}>
+                                    📷 मॉडल या सीरियल गायब है — पूरी मशीन की पहचान वाली फोटो लें
+                                    <input type="file" accept="image/*" capture="environment"
+                                      onChange={e => handleWholeMachinePhoto(currentSlide.id, e)} />
+                                  </label>
+                                )}
+                                {machinePhotoStatus[currentSlide.id] && <div role="status" style={{fontSize:13,color:"#166534"}}>{machinePhotoStatus[currentSlide.id]}</div>}
+                                <button type="button" onClick={goNextSlide} style={{padding:14,background:"#166534",color:"white",border:0,borderRadius:8,fontWeight:700}}>आगे बढ़ें →</button>
                               </div>
                             )}
                             {currentSlide.type === "textarea" && (
@@ -8160,6 +8287,7 @@ export default function App() {
                                           </div>
 
                                           <PartPhotoEvidence job={job} />
+                      <MachinePhotoEvidence job={job} />
                                           <div style={{ marginTop: "6px" }}>
                                             <button
                                               type="button"
