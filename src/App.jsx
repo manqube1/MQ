@@ -27,6 +27,14 @@ import {
 import JobSheet from "./JobSheet";
 import QRCode from "qrcode";
 
+// Show only an ID actually stored on this job; never infer one from complaint numbers.
+const MachineUniqueIdLabel = ({ job }) => (
+  <div style={{fontSize:"12px",marginTop:"4px",overflowWrap:"anywhere"}}>
+    <strong>Machine Unique ID:</strong>{" "}
+    {String(job?.uniqueId || "").trim() || "Unique ID उपलब्ध नहीं"}
+  </div>
+);
+
 const MachineQR = ({ uniqueId }) => {
   const [src, setSrc] = useState("");
   useEffect(() => {
@@ -1039,10 +1047,12 @@ const PrintableJobSheet = ({ job, onClose }) => {
             >
               SERVICE JOB SHEET
             </div>
-            {job.uniqueId && (
+            {job.uniqueId ? (
               <div style={{display:"flex",alignItems:"center",flexShrink:0}}>
                 <MachineQR uniqueId={job.uniqueId} />
               </div>
+            ) : (
+              <span style={{fontSize:"9px",color:"#64748b"}}>Unique ID उपलब्ध नहीं</span>
             )}
           </div>
 
@@ -6018,6 +6028,7 @@ export default function App() {
                       >
                         <div>
                           <strong>कम्प्लेंट नं:</strong> {job.jobSheetNo}
+                          <MachineUniqueIdLabel job={job} />
                         </div>
                         <div>
                           <strong>कस्टमर:</strong> {job.customerName} (
@@ -6139,6 +6150,7 @@ export default function App() {
                           )}
                           <div>
                             <strong>नंबर:</strong> {job.jobSheetNo}
+                          <MachineUniqueIdLabel job={job} />
                           </div>
                           <div>
                             <strong>कस्टमर:</strong> {job.customerName} (
@@ -6222,6 +6234,7 @@ export default function App() {
                         >
                           <div>
                             <strong>जॉब नंबर:</strong> {job.jobSheetNo}
+                          <MachineUniqueIdLabel job={job} />
                           </div>
                           <button
                             type="button"
@@ -6309,6 +6322,7 @@ export default function App() {
                           )}
                           <div>
                             <strong>नंबर:</strong> {job.jobSheetNo}
+                          <MachineUniqueIdLabel job={job} />
                           </div>
                           <div>
                             <strong>कस्टमर:</strong> {job.customerName} (
@@ -7926,6 +7940,9 @@ export default function App() {
                                           <strong style={{ color: "#2563eb" }}>
                                             {job.jobSheetNo}
                                           </strong>
+                                          <span style={{color:"#0f766e",fontWeight:700,whiteSpace:"normal"}}>
+                                            ID: {String(job.uniqueId || "").trim() || "उपलब्ध नहीं"}
+                                          </span>
                                         </div>
                                         <span
                                           style={{
@@ -7951,6 +7968,7 @@ export default function App() {
                                             gap: "5px",
                                           }}
                                         >
+                                          <MachineUniqueIdLabel job={job} />
                                           <div>
                                             <strong>मोबाइल:</strong>{" "}
                                             {job.customerPhone}
@@ -8172,6 +8190,9 @@ export default function App() {
                                           <strong style={{ color: "#2563eb" }}>
                                             {job.jobSheetNo}
                                           </strong>
+                                          <span style={{color:"#0f766e",fontWeight:700,whiteSpace:"normal"}}>
+                                            ID: {String(job.uniqueId || "").trim() || "उपलब्ध नहीं"}
+                                          </span>
                                         </div>
                                         <span
                                           style={{
@@ -8197,6 +8218,7 @@ export default function App() {
                                             gap: "5px",
                                           }}
                                         >
+                                          <MachineUniqueIdLabel job={job} />
                                           <div>
                                             <strong>मोबाइल:</strong>{" "}
                                             {job.customerPhone}
