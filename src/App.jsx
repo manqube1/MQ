@@ -258,7 +258,31 @@ export const compressImage = (file) => {
   });
 };
 
-const createEmptyPart = () => ({ partName: "", qty: 1, amount: "" });
+const createEmptyPart = () => ({
+  rowId: `part-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+  partName: "", qty: 1, amount: "", photoUrl: "", photoStatus: "",
+});
+
+// The part photograph belongs to the specific part, not to the entire job.
+const PartPhotoEvidence = ({ job }) => {
+  const parts = Array.isArray(job?.usedParts) ? job.usedParts.filter(p => p.photoUrl) : [];
+  if (!parts.length) return null;
+  return (
+    <div style={{ marginTop: 8, padding: 8, border: "1px solid #cbd5e1", borderRadius: 6 }}>
+      <strong>स्पेयर पार्ट की फोटो (Part Evidence)</strong>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 6 }}>
+        {parts.map((p, i) => (
+          <a key={p.rowId || i} href={p.photoUrl} target="_blank" rel="noopener noreferrer"
+             style={{ fontSize: 12, maxWidth: 130, color: "#1d4ed8", textDecoration: "none" }}>
+            <img src={p.photoUrl} alt={p.partName || "Spare part"}
+              style={{ width: 100, height: 85, objectFit: "contain", border: "1px solid #ddd", borderRadius: 4 }}/>
+            <div>{p.partName || `Part ${i + 1}`} · फोटो देखें</div>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 const inputStyle = {
   padding: "12px 14px",
@@ -1257,6 +1281,7 @@ const PrintableJobSheet = ({ job, onClose }) => {
                           </div>
                         )
                       )}
+                      <PartPhotoEvidence job={job} />
                       {serviceChargeVal > 0 && (
                         <div style={{ marginTop: "4px" }}>
                           <strong>Service Charge:</strong> ₹
@@ -1501,6 +1526,7 @@ const PrintableJobSheet = ({ job, onClose }) => {
                           </div>
                         )
                       )}
+                      <PartPhotoEvidence job={job} />
                       {serviceChargeVal > 0 && (
                         <div style={{ marginTop: "3px" }}>
                           <strong>Service Charge:</strong> ₹
@@ -2080,6 +2106,7 @@ export default function App() {
   );
   const [staffGpsLocation, setStaffGpsLocation] = useState("Fetching GPS...");
   const [staffSubTab, setStaffSubTab] = useState("menu");
+  const [manqubeHelpOpen, setManqubeHelpOpen] = useState(false);
   const [selectedComplaint, setSelectedComplaint] = useState(null);
 
   const [slideIndex, setSlideIndex] = useState(0);
@@ -2413,6 +2440,8 @@ export default function App() {
   const [sparePartName, setSparePartName] = useState("");
   const [sparePartModel, setSparePartModel] = useState("");
   const [usedParts, setUsedParts] = useState([createEmptyPart()]);
+  const partPhotoUploadsRef = useRef({});
+  const partPhotoUrlsRef = useRef({});
   const [serviceChargeInput, setServiceChargeInput] = useState("");
 
   const [jobStatusType, setJobStatusType] = useState("Completed");
@@ -3052,6 +3081,58 @@ export default function App() {
     );
   };
 
+  // Start upload when the photo is chosen; staff can fill other fields meanwhile.
+  // Never put File/Blob objects into Firestore job documents.
+  const handlePartPhotoChange = (index, event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      alert("कृपया सिर्फ पार्ट की फोटो चुनें।");
+      return;
+    }
+    if (!navigator.onLine) {
+      alert("फोटो Firebase पर सेव करने के लिए इंटरनेट चाहिए। इंटरनेट आने पर फिर से फोटो चुनें।");
+      return;
+    }
+    const row = usedParts[index];
+    if (!row) return;
+    const rowId = row.rowId;
+    const previewUrl = URL.createObjectURL(file);
+    delete partPhotoUrlsRef.current[rowId];
+    setUsedParts(prev => prev.map(p => p.rowId === rowId
+      ? { ...p, photoUrl: "", previewUrl, photoStatus: "अपलोड चल रहा है..." }
+      : p));
+    const uploadPromise = (async () => {
+      try {
+        const blob = await compressImage(file);
+        if (!blob) throw new Error("फोटो compress नहीं हो सकी");
+        const photoRef = ref(storage, `job_photos/spare_part_${rowId}_${Date.now()}.jpg`);
+        await uploadBytesResumable(photoRef, blob, { contentType: "image/jpeg" });
+        const url = await getDownloadURL(photoRef);
+        partPhotoUrlsRef.current[rowId] = url;
+        setUsedParts(prev => prev.map(p => p.rowId === rowId
+          ? { ...p, photoUrl: url, photoStatus: "फोटो अपलोड हो गई" }
+          : p));
+        return url;
+      } catch (err) {
+        console.error("Spare part photo upload failed:", err);
+        setUsedParts(prev => prev.map(p => p.rowId === rowId
+          ? { ...p, photoStatus: "फोटो अपलोड नहीं हुई, फिर से चुनें" }
+          : p));
+        throw err;
+      } finally {
+        URL.revokeObjectURL(previewUrl);
+        if (partPhotoUploadsRef.current[rowId] === uploadPromise) {
+          delete partPhotoUploadsRef.current[rowId];
+        }
+      }
+    })();
+    // A rejection is observed immediately to avoid an unhandled promise warning.
+    uploadPromise.catch(() => {});
+    partPhotoUploadsRef.current[rowId] = uploadPromise;
+  };
+
   const isUsedPartSelected = String(sparePartOption || "").includes("Used Part");
 
   const usedPartsTotal = isUsedPartSelected
@@ -3248,6 +3329,20 @@ export default function App() {
     e.preventDefault();
     if (!custNameInput.trim() || !custAddressInput.trim()) {
       alert("कृपया कस्टमर का पूरा नाम और पता दर्ज करें!");
+      return;
+    }
+
+    // A job must not report success while its selected evidence photo is missing.
+    const photoTasks = Object.values(partPhotoUploadsRef.current);
+    if (photoTasks.length) {
+      const results = await Promise.allSettled(photoTasks);
+      if (results.some(r => r.status === "rejected")) {
+        alert("किसी स्पेयर पार्ट की फोटो अपलोड नहीं हुई। उस पार्ट की फोटो दोबारा लें, फिर जॉब सेव करें।");
+        return;
+      }
+    }
+    if (usedParts.some(p => p.previewUrl && !partPhotoUrlsRef.current[p.rowId])) {
+      alert("स्पेयर पार्ट की फोटो अपलोड नहीं हुई। कृपया फोटो दोबारा लें।");
       return;
     }
 
@@ -3550,6 +3645,8 @@ export default function App() {
     setSparePartName("");
     setSparePartModel("");
     setUsedParts([createEmptyPart()]);
+    partPhotoUploadsRef.current = {};
+    partPhotoUrlsRef.current = {};
     setServiceChargeInput("");
     setJobNote("");
     setCustomerFeedback("");
@@ -3678,8 +3775,14 @@ export default function App() {
 
     const activeUsedParts = isUsedPartSelected
       ? usedParts.filter(
-          (p) => p.partName.trim() || (parseFloat(p.amount) || 0) > 0
-        )
+          (p) => p.partName.trim() || (parseFloat(p.amount) || 0) > 0 || partPhotoUrlsRef.current[p.rowId]
+        ).map(p => ({
+          rowId: p.rowId,
+          partName: p.partName,
+          qty: p.qty,
+          amount: p.amount,
+          photoUrl: partPhotoUrlsRef.current[p.rowId] || p.photoUrl || "",
+        }))
       : [];
 
     const sitePhotosSnapshot = [...sitePhotos];
@@ -5755,7 +5858,41 @@ export default function App() {
           }}
         >
           {!isFillingJobSheet && (
-            <h3 className="no-print">फ़ील्ड स्टाफ लॉगिन</h3>
+            <div className="no-print" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginBottom: "12px" }}>
+              <h3 style={{ margin: 0, overflowWrap: "anywhere" }}>
+                {staffLoggedIn ? (currentStaffName?.trim() || "स्टाफ") : "फ़ील्ड स्टाफ लॉगिन"}
+              </h3>
+              {staffLoggedIn && (
+                <button
+                  type="button"
+                  onClick={() => setManqubeHelpOpen((wasOpen) => !wasOpen)}
+                  aria-expanded={manqubeHelpOpen}
+                  style={{ padding: "10px 12px", background: "#1d4ed8", color: "#fff", border: 0, borderRadius: "8px", fontWeight: 700, cursor: "pointer", fontSize: "13px" }}
+                >
+                  🤖 MANQUBE AI HELP
+                </button>
+              )}
+            </div>
+          )}
+          {!isFillingJobSheet && staffLoggedIn && manqubeHelpOpen && (
+            <div className="no-print" style={{ padding: "12px", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "8px", marginBottom: "12px" }}>
+              <div style={{ fontWeight: 700, marginBottom: "8px" }}>MANQUBE AI HELP</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
+                {[
+                  ["💬", "AI Chat"],
+                  ["🎤", "AI Voice"],
+                  ["📹", "AI Video"],
+                ].map(([symbol, label]) => (
+                  <button key={label} type="button" disabled title="MANQUBE AI सर्वर जुड़ने पर उपलब्ध होगा"
+                    style={{ padding: "12px 5px", border: "1px solid #cbd5e1", background: "#fff", borderRadius: "8px", opacity: 0.65, cursor: "not-allowed", fontWeight: 600, fontSize: "12px" }}>
+                    {symbol} {label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: "12px", color: "#475569", marginTop: "8px" }}>
+                AI सर्वर कनेक्ट होने के बाद चैट, वॉइस और वीडियो चालू होंगे।
+              </div>
+            </div>
           )}
           {!staffLoggedIn ? (
             <div>
@@ -7066,6 +7203,21 @@ export default function App() {
                                                 ✕
                                               </button>
                                             </div>
+                                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
+                                              <label style={{ padding: "7px 10px", background: "#e0f2fe", color: "#075985", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+                                                📷 पार्ट की फोटो लें / चुनें
+                                                <input type="file" accept="image/*" capture="environment"
+                                                  onChange={(e) => handlePartPhotoChange(idx, e)}
+                                                  style={{ display: "none" }}/>
+                                              </label>
+                                              {(item.previewUrl || item.photoUrl) && (
+                                                <img src={item.photoUrl || item.previewUrl} alt="स्पेयर पार्ट फोटो"
+                                                  style={{ width: 62, height: 56, objectFit: "cover", borderRadius: 5, border: "1px solid #cbd5e1" }}/>
+                                              )}
+                                              {item.photoStatus && <span style={{ fontSize: 12, color: item.photoUrl ? "#047857" : "#b45309" }}>
+                                                {item.photoStatus}
+                                              </span>}
+                                            </div>
                                             <div
                                               style={{
                                                 fontSize: "13px",
@@ -8007,6 +8159,7 @@ export default function App() {
                                             {job.feedback || "-"}
                                           </div>
 
+                                          <PartPhotoEvidence job={job} />
                                           <div style={{ marginTop: "6px" }}>
                                             <button
                                               type="button"
