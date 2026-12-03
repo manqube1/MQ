@@ -128,7 +128,8 @@ const TELEGRAM_CHAT_ID = "5603316430";
 
 // सभी उपलब्ध प्रोडक्ट्स की मास्टर लिस्ट (Admin द्वारा Staff को असाइन करने के लिए)
 const ALL_ASSIGNABLE_PRODUCTS = [
-  "Split / Window AC",
+  "Split AC",
+  "Window AC",
   "Inverter AC",
   "Cassette AC",
   "Ductable AC",
@@ -2016,7 +2017,7 @@ export default function App() {
   const [custNameInput, setCustNameInput] = useState("");
   const [custAddressInput, setCustAddressInput] = useState("");
   const [categoryType, setCategoryType] = useState("HVAC & Refrigeration");
-  const [productType, setProductType] = useState("Split / Window AC");
+  const [productType, setProductType] = useState("Split AC");
   const [problemDesc, setProblemDesc] = useState("");
   const [custPhotos, setCustPhotos] = useState([]);
 
@@ -3223,7 +3224,7 @@ export default function App() {
 
   const selectCategoryValue = (cat) => {
     setCategoryType(cat);
-    if (cat === "HVAC & Refrigeration") setProductType("Split / Window AC");
+    if (cat === "HVAC & Refrigeration") setProductType("Split AC");
     else if (cat === "Electrical Work") {
       setProductType("Cooler");
       if (!workDone) setWorkDone("कूलर जनरल सर्विस एवं केमिकल/पानी से सफाई");
@@ -3556,7 +3557,7 @@ export default function App() {
     setImageFile(null);
     setSitePhotos([]);
     setCategoryType("HVAC & Refrigeration");
-    setProductType("Split / Window AC");
+    setProductType("Split AC");
     setJobStatusType("Completed");
     setPendingSubOption("Part Pending");
     setSlideIndex(0);
@@ -3608,7 +3609,7 @@ export default function App() {
     setJobCustPhone(comp.customerPhone || "");
     setJobCustAddress(comp.customerAddress || "");
     setCategoryType(comp.categoryType || "HVAC & Refrigeration");
-    setProductType(comp.productType || "Split / Window AC");
+    setProductType(comp.productType || "Split AC");
     setFaultDetails(comp.faultDetails || comp.desc || "");
     setWorkDone(
       comp.productType === "Cooler"
@@ -4087,7 +4088,8 @@ export default function App() {
 
   const subOptionsByCategory = {
     "HVAC & Refrigeration": [
-      { value: "Split / Window AC", label: "Split / Window AC" },
+      { value: "Split AC", label: "Split AC (स्प्लिट एसी)" },
+      { value: "Window AC", label: "Window AC (विंडो एसी)" },
       { value: "Inverter AC", label: "Inverter AC" },
       { value: "Cassette AC", label: "Cassette AC (कैसेट एसी)" },
       { value: "Ductable AC", label: "Ductable AC (डक्टेबल एसी)" },
@@ -5576,6 +5578,9 @@ export default function App() {
                   onChange={(e) => setProductType(e.target.value)}
                   style={inputStyle}
                 >
+                  {productType === "Split / Window AC" && (
+                    <option value="Split / Window AC">Split / Window AC (पुराना रिकॉर्ड)</option>
+                  )}
                   {(subOptionsByCategory[categoryType] || []).map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
