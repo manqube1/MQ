@@ -13,6 +13,7 @@
     "@capacitor/cli": "^8.6.2",
     "@capacitor/core": "^8.6.2",
     "firebase": "^13.3.0",
+    "html2pdf.js": "^0.14.0",
     "lucide-react": "^1.72.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

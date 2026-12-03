@@ -12,6 +12,10 @@ import {
   increment,
   serverTimestamp,
   onSnapshot,
+  query,
+  where,
+  getDocs,
+  runTransaction,
   arrayUnion,
 } from "firebase/firestore";
 import {
@@ -21,6 +25,25 @@ import {
   getDownloadURL,
 } from "firebase/storage";
 import JobSheet from "./JobSheet";
+import QRCode from "qrcode";
+
+const MachineQR = ({ uniqueId }) => {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let live = true;
+    if (!uniqueId) { setSrc(""); return; }
+    QRCode.toDataURL(String(uniqueId), { width: 144, margin: 1, errorCorrectionLevel: "M" })
+      .then(url => { if (live) setSrc(url); })
+      .catch(err => console.warn("QR generation failed", err));
+    return () => { live = false; };
+  }, [uniqueId]);
+  return uniqueId && src ? (
+    <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:"2px",marginTop:"3px",breakInside:"avoid",maxWidth:"28mm"}}>
+      <img src={src} alt={"Machine QR " + uniqueId} style={{width:"17mm",height:"17mm",maxWidth:"100%",objectFit:"contain"}} />
+      <span style={{fontSize:"9px",fontWeight:700,lineHeight:1.2,textAlign:"center",overflowWrap:"anywhere",maxWidth:"28mm"}}>{uniqueId}</span>
+    </div>
+  ) : null;
+};
 
 const AppCubeLogo = ({ size = 66 }) => (
   <svg
@@ -747,6 +770,36 @@ const CoolerPrintableJobSheet = ({ job }) => {
 // 2. PRINTABLE JOB SHEET WRAPPER (1-PAGE A4 FIT)
 // ==========================================
 const PrintableJobSheet = ({ job, onClose }) => {
+  const [pdfSaving, setPdfSaving] = useState(false);
+  const downloadJobPdf = async () => {
+    if (pdfSaving) return;
+    const sheet = document.getElementById("printable-job-card");
+    if (!sheet) { alert("Job Sheet नहीं मिली।"); return; }
+    setPdfSaving(true);
+    try {
+      // Wait for QR and other images before capturing the PDF.
+      await Promise.all(Array.from(sheet.querySelectorAll("img")).map(img =>
+        img.complete ? Promise.resolve() : new Promise(resolve => {
+          img.addEventListener("load", resolve, {once:true});
+          img.addEventListener("error", resolve, {once:true});
+        })
+      ));
+      const mod = await import("html2pdf.js");
+      const html2pdf = mod.default || mod;
+      const filename = String(job.jobSheetNo || job.uniqueId || "MQS_Job_Sheet")
+        .replace(/[^a-zA-Z0-9_-]/g, "_") + ".pdf";
+      await html2pdf().set({
+        margin: [5,5,5,5], filename,
+        image: {type:"jpeg",quality:0.96},
+        html2canvas: {scale:2,useCORS:true,backgroundColor:"#ffffff",scrollY:0},
+        jsPDF: {unit:"mm",format:"a4",orientation:"portrait"},
+        pagebreak: {mode:["css","legacy"]}
+      }).from(sheet).save();
+    } catch (error) {
+      console.error("PDF download error:",error);
+      alert("PDF सेव नहीं हुई: " + (error.message || error));
+    } finally { setPdfSaving(false); }
+  };
   if (!job) return null;
 
   const theme = getJobCardVisualState(job);
@@ -909,7 +962,8 @@ const PrintableJobSheet = ({ job, onClose }) => {
         <div style={{ display: "flex", gap: "8px" }}>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={downloadJobPdf}
+            disabled={pdfSaving}
             style={{
               padding: "6px 12px",
               background: "#0284c7",
@@ -921,30 +975,9 @@ const PrintableJobSheet = ({ job, onClose }) => {
               cursor: "pointer",
             }}
           >
-            🖨️ Print Job Sheet
+            {pdfSaving ? "PDF बन रही है…" : "⬇ Download Job Sheet PDF"}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              const msg = `नमस्ते ${job.customerName}, आपकी जॉब शीट (${job.jobSheetNo}) तैयार है। उत्पाद: ${job.productType || job.product}, कार्य: ${job.desc}, कुल बिल: ₹${totalBillVal.toFixed(2)}, स्टेटस: ${job.status}, दिनांक: ${job.date}`;
-              window.open(
-                `https://wa.me/91${job.customerPhone}?text=${encodeURIComponent(msg)}`,
-                "_blank"
-              );
-            }}
-            style={{
-              padding: "6px 12px",
-              background: "#166534",
-              color: "#fff",
-              border: "none",
-              borderRadius: "4px",
-              fontSize: "12px",
-              fontWeight: "bold",
-              cursor: "pointer",
-            }}
-          >
-            💬 WhatsApp करें
-          </button>
+
         </div>
       </div>
 
@@ -1006,6 +1039,11 @@ const PrintableJobSheet = ({ job, onClose }) => {
             >
               SERVICE JOB SHEET
             </div>
+            {job.uniqueId && (
+              <div style={{display:"flex",alignItems:"center",flexShrink:0}}>
+                <MachineQR uniqueId={job.uniqueId} />
+              </div>
+            )}
           </div>
 
           <table className="js-table" style={{ borderTop: "none" }}>
@@ -2040,6 +2078,213 @@ export default function App() {
   const [adminPass, setAdminPass] = useState("");
   const [adminLoggedIn, setAdminLoggedIn] = useState(false);
   const [adminMainTab, setAdminMainTab] = useState("menu");
+  const [masterRecords, setMasterRecords] = useState([]);
+  const [masterSaving, setMasterSaving] = useState("");
+  const [masterNotice, setMasterNotice] = useState("");
+  const [masterSearch, setMasterSearch] = useState("");
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, "machine_master"), (snap) => {
+      setMasterRecords(snap.docs.map((d) => ({...d.data(), uniqueId: d.id})));
+    }, (err) => console.warn("Machine master sync:", err.message));
+    return () => unsub();
+  }, []);
+  // Permanent ID: customer/company initial + area initial + product initial +
+  // two capacity digits + a two-digit serial (01, 02, ...).
+  const idInitial = value => {
+    const name = String(value || "").trim();
+    return name.match(/[A-Za-z]/)?.[0]?.toUpperCase() || "";
+  };
+  // First three Latin letters of the customer/company name. Spaces and punctuation are ignored.
+  const idCustomerCode = value => String(value || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+  const machineIdPrefix = (job, capacityInput = "") => {
+    const company = job.companyName || job.company || job.customerName;
+    const area = job.area || job.areaName || job.locality || job.customerArea ||
+      (String(job.customerAddress || job.address || "").split(",").map(x=>x.trim()).find(x=>/[A-Za-z]/.test(x)) || "");
+    // Use the selected product / sub-option, never the broad service category.
+    const product = job.subOption || job.productName || job.subCategory || job.productType || job.product || "";
+    const capacity = String(capacityInput || job.capacity || job.unitCapacity || job.coolerCapacity || "").trim();
+    const digits = capacity.match(/\d+/)?.[0] || "";
+    if (idCustomerCode(company).length !== 3 || !idInitial(area) || !idInitial(product)) return "";
+    return idCustomerCode(company) + idInitial(area) + idInitial(product) +
+      (digits ? digits.padStart(2,"0").slice(0,2) : "--");
+  };
+  // Automatically allocate or reuse a machine ID when a staff Job Sheet is saved.
+  // Firestore transaction protects the sequence when several staff save simultaneously.
+  const attachMachineIdentity = async (record) => {
+    const complaintNo = String(record.jobSheetNo || "").trim();
+    if (!complaintNo) throw new Error("Job Sheet नंबर उपलब्ध नहीं है");
+    const prefix = machineIdPrefix({
+      ...record,
+      companyName: record.companyName || record.customerName,
+      area: record.area || record.customerAddress,
+      subOption: record.subOption || record.productType || record.product,
+      capacity: record.capacity || record.unitCapacity || record.coolerSpec?.capacity
+    });
+    const preferredId = String(record.uniqueId || "").trim().toUpperCase();
+    return runTransaction(db, async tx => {
+      const jobRef = doc(db, "jobs", complaintNo);
+      const linkRef = doc(db, "machine_job_links", complaintNo);
+      const jobSnap = await tx.get(jobRef);
+      const linkSnap = await tx.get(linkRef);
+      const savedId = linkSnap.exists() ? linkSnap.data().uniqueId : jobSnap.data()?.uniqueId;
+      const uniqueId = savedId || preferredId;
+      if (uniqueId) {
+        const masterRef = doc(db, "machine_master", uniqueId);
+        const masterSnap = await tx.get(masterRef);
+        if (!masterSnap.exists()) throw new Error("Unique ID का मास्टर रिकॉर्ड नहीं मिला: " + uniqueId);
+        const merged = {...record, uniqueId, qrValue: uniqueId};
+        tx.set(jobRef, merged, {merge:true});
+        tx.set(linkRef, {uniqueId,sourceJobSheetNo:complaintNo,updatedAt:serverTimestamp()}, {merge:true});
+        tx.set(masterRef, {
+          customerName:record.customerName||"",mobile:record.customerPhone||"",
+          address:record.customerAddress||"",lastJobSheetNo:complaintNo,
+          updatedAt:serverTimestamp()
+        }, {merge:true});
+        return merged;
+      }
+      if (!prefix) throw new Error("ग्राहक/कंपनी के 3 अंग्रेजी अक्षर, एरिया और प्रोडक्ट का नाम आवश्यक है।");
+      const counterRef = doc(db, "machine_id_counters", prefix);
+      const counterSnap = await tx.get(counterRef);
+      const next = Number(counterSnap.exists() ? counterSnap.data().last || 0 : 0) + 1;
+      const generated = prefix + String(next).padStart(2,"0");
+      const masterRef = doc(db, "machine_master", generated);
+      const existing = await tx.get(masterRef);
+      if (existing.exists()) throw new Error("Unique ID टकरा गई, दोबारा सेव करें: " + generated);
+      const merged = {...record, uniqueId:generated, qrValue:generated};
+      tx.set(counterRef,{last:next},{merge:true});
+      tx.set(masterRef,{
+        uniqueId:generated,sourceJobSheetNo:complaintNo,lastJobSheetNo:complaintNo,
+        companyName:record.companyName||record.customerName||"",
+        area:record.area||record.customerAddress||"",
+        productType:record.productType||"",categoryType:record.categoryType||"",
+        capacity:record.unitCapacity||record.coolerSpec?.capacity||"",
+        customerName:record.customerName||"",mobile:record.customerPhone||"",
+        address:record.customerAddress||"",
+        unitModel:record.unitModel||"",unitSerial:record.unitSerial||"",
+        indoorModel:record.indoorModel||"",indoorSerial:record.indoorSerial||"",
+        outdoorModel:record.outdoorModel||"",outdoorSerial:record.outdoorSerial||"",
+        compressorModel:record.compressorModel||"",compressorSerial:record.compressorSerial||"",
+        indoorMotorModel:record.indoorMotorModel||"",indoorMotorSerial:record.indoorMotorSerial||"",
+        outdoorMotorModel:record.outdoorMotorModel||"",outdoorMotorSerial:record.outdoorMotorSerial||"",
+        createdAt:serverTimestamp(),updatedAt:serverTimestamp()
+      });
+      tx.set(linkRef,{uniqueId:generated,sourceJobSheetNo:complaintNo,createdAt:serverTimestamp()});
+      tx.set(jobRef,merged,{merge:true});
+      return merged;
+    });
+  };
+
+  const generateMachineId = async (job) => {
+    if (!adminLoggedIn || job.status !== "Completed") return;
+    const complaintNo = String(job.jobSheetNo || job.id || "").trim();
+    if (!complaintNo) { setMasterNotice("Job Sheet नंबर नहीं मिला।"); return; }
+    const company = String(job.companyName || job.company || job.customerName || "").trim();
+    const area = String(job.area || job.areaName || job.locality || job.customerArea ||
+      (String(job.customerAddress || "").split(",").map(x=>x.trim()).find(x=>/[A-Za-z]/.test(x)) || "")).trim();
+    const product = String(job.subOption || job.productName || job.subCategory || job.productType || "").trim();
+    const capacity = String(job.capacity || job.unitCapacity || job.coolerCapacity || "").trim();
+    const prefix = machineIdPrefix({...job, companyName:company, area, subOption:product},capacity);
+    if (!prefix) {
+      setMasterNotice("कंपनी/ग्राहक के 3 अंग्रेजी अक्षर, एरिया या प्रोडक्ट का पहला अंग्रेजी अक्षर रिकॉर्ड में नहीं मिला। पहले Job Sheet में यह विवरण ठीक करें।");
+      return;
+    }
+    setMasterSaving(complaintNo);
+    try {
+      const result = await runTransaction(db, async tx => {
+        const linkRef = doc(db,"machine_job_links",complaintNo);
+        const linkSnap = await tx.get(linkRef);
+        if (linkSnap.exists()) return linkSnap.data().uniqueId;
+        const counterRef = doc(db,"machine_id_counters",prefix);
+        const counterSnap = await tx.get(counterRef);
+        let next = (counterSnap.exists() ? Number(counterSnap.data().last || 0) : 0) + 1;
+        // Protect existing legacy IDs under the same prefix during migration.
+        const knownMax = masterRecords.reduce((max,r)=> {
+          const match = String(r.uniqueId||"").match(new RegExp("^"+prefix+"(\\d+)$"));
+          return match ? Math.max(max,Number(match[1])) : max;
+        },0);
+        next = Math.max(next,knownMax+1);
+        const uniqueId = prefix + String(next).padStart(2,"0");
+        const masterRef = doc(db,"machine_master",uniqueId);
+        const existing = await tx.get(masterRef);
+        if (existing.exists()) throw new Error("ID पहले से मौजूद है; दोबारा Generate करें।");
+        const record = {
+          uniqueId, sourceJobSheetNo:complaintNo, companyName:company, area, productType:product, capacity,
+          customerName:job.customerName||"", mobile:job.customerPhone||"", address:job.customerAddress||"",
+          categoryType:job.categoryType||"", unitModel:job.unitModel||"", unitSerial:job.unitSerial||"",
+          indoorModel:job.indoorModel||"", indoorSerial:job.indoorSerial||"",
+          outdoorModel:job.outdoorModel||"", outdoorSerial:job.outdoorSerial||"",
+          compressorModel:job.compressorModel||"", compressorSerial:job.compressorSerial||"",
+          indoorMotorModel:job.indoorMotorModel||"", indoorMotorSerial:job.indoorMotorSerial||"",
+          outdoorMotorModel:job.outdoorMotorModel||"", outdoorMotorSerial:job.outdoorMotorSerial||"",
+          updatedAt:serverTimestamp()
+        };
+        tx.set(masterRef,record);
+        tx.set(linkRef,{uniqueId,sourceJobSheetNo:complaintNo,createdAt:serverTimestamp()});
+        tx.set(counterRef,{last:next},{merge:true});
+        return uniqueId;
+      });
+      setMasterNotice("Unique ID सेव हुई: " + result);
+    } catch(err) {setMasterNotice("ID नहीं बनी: " + err.message);}
+    finally {setMasterSaving("");}
+  };
+  const [amcRecords, setAmcRecords] = useState([]);
+  const [amcTab, setAmcTab] = useState("list");
+  const [amcCompany, setAmcCompany] = useState("");
+  const [amcCategory, setAmcCategory] = useState("");
+  const [amcSelectedId, setAmcSelectedId] = useState("");
+  const [amcStart, setAmcStart] = useState("");
+  const [amcEnd, setAmcEnd] = useState("");
+  const [amcServiceLimit, setAmcServiceLimit] = useState("4");
+  const [amcMessage, setAmcMessage] = useState("");
+  const [amcCompanyFilter, setAmcCompanyFilter] = useState("");
+  const [amcCategoryFilter, setAmcCategoryFilter] = useState("");
+  const [amcExpandedId, setAmcExpandedId] = useState("");
+  const [amcBusy, setAmcBusy] = useState(false);
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, "amc_contracts"), snap => {
+      setAmcRecords(snap.docs.map(d => ({...d.data(), uniqueId: d.id})));
+    }, err => setAmcMessage("AMC लोड नहीं हुआ: " + err.message));
+    return () => unsub();
+  }, []);
+  const saveAmcContract = async () => {
+    if (!adminLoggedIn) return;
+    const id = amcSelectedId.trim().toUpperCase();
+    const machine = masterRecords.find(m => m.uniqueId === id);
+    if (!machine) { setAmcMessage("पहले मशीन की Job Sheet सेव करें ताकि Unique ID अपने-आप बन सके।"); return; }
+    if (!amcStart || !amcEnd || amcEnd < amcStart) { setAmcMessage("AMC की सही शुरू और समाप्ति तारीख डालें।"); return; }
+    const resolvedCompany = String(machine.companyName || machine.company || machine.customerName || "").trim();
+    const resolvedCategory = String(machine.categoryType || machine.serviceCategory || machine.productType || "").trim();
+    if (!resolvedCompany || !resolvedCategory) {
+      setAmcMessage("इस Unique ID के मास्टर डेटा में कंपनी या कैटेगरी नहीं है। पहले Master रिकॉर्ड पूरा करें।");
+      return;
+    }
+    setAmcBusy(true);
+    try {
+      await setDoc(doc(db,"amc_contracts",id), {
+        uniqueId:id, company:resolvedCompany,
+        category:resolvedCategory,
+        startDate:amcStart, endDate:amcEnd,
+        serviceLimit:Math.max(0,Number(amcServiceLimit)||0),
+        customerName:machine.customerName||"", mobile:machine.mobile||"",
+        updatedAt:serverTimestamp()
+      }, {merge:true});
+      setAmcMessage("AMC में Convert हुआ: " + id);
+      setAmcCompanyFilter(resolvedCompany);
+      setAmcCategoryFilter(resolvedCategory);
+      setAmcExpandedId(id);
+      setAmcTab("list");
+    } catch(err) { setAmcMessage("AMC सेव नहीं हुई: " + err.message); }
+    finally { setAmcBusy(false); }
+  };
+  const amcJobsFor = id => {
+    const machine=masterRecords.find(m=>m.uniqueId===id);
+    return jobSheets.filter(j => {
+      const number=String(j.jobSheetNo||j.id||"");
+      const jobId="NS"+number.replace(/[^a-zA-Z0-9_-]/g,"").toUpperCase();
+      return String(j.uniqueId||"").toUpperCase()===id || jobId===id ||
+        (machine && String(machine.sourceJobSheetNo||"")===number);
+    });
+  };
   const [adminJobSubTab, setAdminJobSubTab] = useState("completed");
   const [adminSpareSubTab, setAdminSpareSubTab] = useState("stock");
   const [selectedStaffFolder, setSelectedStaffFolder] = useState(null);
@@ -2060,7 +2305,7 @@ export default function App() {
   const [inspectedJob, setInspectedJob] = useState(null);
   const [lastSubmittedJob, setLastSubmittedJob] = useState(null);
 
-  const [staffAmcChoice, setStaffAmcChoice] = useState("NO");
+  const [staffAmcChoice, setStaffAmcChoice] = useState("");
   const [staffUniqueId, setStaffUniqueId] = useState("");
   const [staffMasterMessage, setStaffMasterMessage] = useState("");
   const findStaffMaster = (key, value) => {
@@ -3308,19 +3553,41 @@ export default function App() {
     setCheckpointStage(null);
   };
 
-  const handleStaffMasterLookup = (key, value) => {
-    const record = findStaffMaster(key, value);
+  const handleStaffMasterLookup = async (key, value) => {
+    const v = String(value || "").trim();
+    if (!v) return;
+    let record = masterRecords.find((r) =>
+      String(r[key] || "").trim().toLowerCase() === v.toLowerCase()
+    );
+    if (!record && key === "uniqueId") {
+      try {
+        const snap = await getDoc(doc(db, "machine_master", v.toUpperCase()));
+        if (snap.exists()) record = snap.data();
+      } catch (err) {
+        setStaffMasterMessage("Firebase से रिकॉर्ड नहीं पढ़ पाए: " + err.message);
+        return;
+      }
+    }
+    if (!record && key === "mobile") {
+      try {
+        const results = await getDocs(query(collection(db, "machine_master"), where("mobile", "==", v)));
+        if (!results.empty) record = results.docs[0].data();
+      } catch (err) {
+        console.warn("Mobile master lookup:", err);
+      }
+    }
+    if (!record) record = findStaffMaster(key, v);
     if (record) {
       applyStaffMaster(record);
-      setStaffMasterMessage("पुराना मास्टर रिकॉर्ड मिल गया। विवरण जाँच लें।");
+      setStaffMasterMessage("मास्टर रिकॉर्ड मिल गया। मॉडल और सीरियल नंबर जाँच लें।");
     } else {
-      setStaffMasterMessage("इस नंबर का रिकॉर्ड इस डिवाइस पर नहीं मिला। नया विवरण भरें।");
+      setStaffMasterMessage("रिकॉर्ड नहीं मिला। नई Job Sheet सेव करने पर ऐप Unique ID बनाएगा।");
     }
   };
 
   const handleOpenBlankNewJob = () => {
     resetJobForm();
-    setStaffAmcChoice("NO"); setStaffUniqueId(""); setStaffMasterMessage("");
+    setStaffAmcChoice(""); setStaffUniqueId(""); setStaffMasterMessage("");
     setStaffSubTab("newJobForm");
   };
 
@@ -3370,7 +3637,7 @@ export default function App() {
     setImageFile(compressedFile);
   };
 
-  const handleJobSubmit = () => {
+  const handleJobSubmit = async () => {
     if (!jobCustName || !jobCustPhone) {
       alert("कृपया कस्टमर का नाम और मोबाइल नंबर भरें!");
       setCheckpointStage(null);
@@ -3582,6 +3849,20 @@ export default function App() {
       note: jobNote || "-",
       feedback: customerFeedback || "OK",
     };
+
+    // Generate/reuse machine ID and save the Job Sheet in one Firestore transaction.
+    // Offline saves remain queued; the ID is assigned when the record is synced online.
+    if (navigator.onLine) {
+      try {
+        const identified = await attachMachineIdentity(updatedRecord);
+        Object.assign(updatedRecord, identified);
+      } catch (err) {
+        alert("Job Sheet सेव नहीं हुई। Unique ID बनाने में समस्या: " + err.message);
+        return;
+      }
+    } else {
+      updatedRecord.machineIdPending = !updatedRecord.uniqueId;
+    }
 
     const fileToUpload = imageFile;
 
@@ -3845,11 +4126,11 @@ export default function App() {
       ...(staffAmcChoice === "YES" ? [{
         id:"staffUniqueId", title:"Unique ID डालें (मास्टर रिकॉर्ड)", type:"text",
         placeholder:"Unique ID", value:staffUniqueId,
-        setter:(v)=>{setStaffUniqueId(v); handleStaffMasterLookup("uniqueId",v);}, required:true,
+        setter:(v)=>{setStaffUniqueId(v.toUpperCase()); setStaffMasterMessage("");}, required:true,
       }] : [{
         id:"custPhone", title:"कस्टमर मोबाइल नंबर (पुराना रिकॉर्ड खोजें)", type:"tel",
         maxLength:10, placeholder:"10 अंकों का मोबाइल नंबर", value:jobCustPhone,
-        setter:(v)=>{setJobCustPhone(v); if(String(v).length===10)handleStaffMasterLookup("mobile",v);}, required:true,
+        setter:(v)=>{setJobCustPhone(v); setStaffMasterMessage("");}, required:true,
       }]),
       {
         id: "custName",
@@ -3928,20 +4209,9 @@ export default function App() {
     if (isFridgeOrWCSelected) {
       slides.push(
         {
-          id: "unitModel",
-          title: "यूनिट मॉडल नंबर दर्ज करें (Unit Model No.)",
-          type: "text",
-          placeholder: "Unit Model No.",
-          value: unitModel,
-          setter: setUnitModel,
-        },
-        {
-          id: "unitSerial",
-          title: "यूनिट सीरियल नंबर दर्ज करें (Unit Serial No.)",
-          type: "text",
-          placeholder: "Unit Serial No.",
-          value: unitSerial,
-          setter: setUnitSerial,
+          id: "unitModel", title: "यूनिट — मॉडल और सीरियल नंबर", type: "machinePair",
+          modelValue: unitModel, serialValue: unitSerial,
+          setModel: setUnitModel, setSerial: setUnitSerial,
         },
         {
           id: "unitCapacity",
@@ -3966,20 +4236,9 @@ export default function App() {
           onSelect: setCondenserInOut,
         },
         {
-          id: "compModel",
-          title: "कंप्रेसर मॉडल नंबर लिखें (Compressor Model No.)",
-          type: "text",
-          placeholder: "Compressor Model No.",
-          value: compressorModel,
-          setter: setCompressorModel,
-        },
-        {
-          id: "compSerial",
-          title: "कंप्रेसर सीरियल नंबर लिखें (Compressor Serial No.)",
-          type: "text",
-          placeholder: "Compressor Serial No.",
-          value: compressorSerial,
-          setter: setCompressorSerial,
+          id: "compModel", title: "कंप्रेसर — मॉडल और सीरियल नंबर", type: "machinePair",
+          modelValue: compressorModel, serialValue: compressorSerial,
+          setModel: setCompressorModel, setSerial: setCompressorSerial,
         },
         {
           id: "compAmp",
@@ -4210,84 +4469,29 @@ export default function App() {
     } else {
       slides.push(
         {
-          id: "indoorModel",
-          title: "Indoor Model नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Indoor Model No.",
-          value: indoorModel,
-          setter: setIndoorModel,
+          id: "indoorModel", title: "इंडोर — मॉडल और सीरियल नंबर", type: "machinePair",
+          modelValue: indoorModel, serialValue: indoorSerial,
+          setModel: setIndoorModel, setSerial: setIndoorSerial,
         },
         {
-          id: "indoorSerial",
-          title: "Indoor Serial नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Indoor Serial No.",
-          value: indoorSerial,
-          setter: setIndoorSerial,
+          id: "outdoorModel", title: "आउटडोर — मॉडल और सीरियल नंबर", type: "machinePair",
+          modelValue: outdoorModel, serialValue: outdoorSerial,
+          setModel: setOutdoorModel, setSerial: setOutdoorSerial,
         },
         {
-          id: "outdoorModel",
-          title: "Outdoor Model नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Outdoor Model No.",
-          value: outdoorModel,
-          setter: setOutdoorModel,
+          id: "compressorModel", title: "कंप्रेसर — मॉडल और सीरियल नंबर", type: "machinePair",
+          modelValue: compressorModel, serialValue: compressorSerial,
+          setModel: setCompressorModel, setSerial: setCompressorSerial,
         },
         {
-          id: "outdoorSerial",
-          title: "Outdoor Serial नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Outdoor Serial No.",
-          value: outdoorSerial,
-          setter: setOutdoorSerial,
+          id: "indoorMotorModel", title: "इंडोर फैन मोटर — मॉडल और सीरियल नंबर", type: "machinePair",
+          modelValue: indoorMotorModel, serialValue: indoorMotorSerial,
+          setModel: setIndoorMotorModel, setSerial: setIndoorMotorSerial,
         },
         {
-          id: "compressorModel",
-          title: "Compressor Model नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Compressor Model No.",
-          value: compressorModel,
-          setter: setCompressorModel,
-        },
-        {
-          id: "compressorSerial",
-          title: "Compressor Serial नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Compressor Serial No.",
-          value: compressorSerial,
-          setter: setCompressorSerial,
-        },
-        {
-          id: "indoorMotorModel",
-          title: "In-Door Motor Model नंबर दर्ज करें",
-          type: "text",
-          placeholder: "In-Door Motor Model",
-          value: indoorMotorModel,
-          setter: setIndoorMotorModel,
-        },
-        {
-          id: "indoorMotorSerial",
-          title: "In-Door Motor Serial नंबर दर्ज करें",
-          type: "text",
-          placeholder: "In-Door Motor Serial",
-          value: indoorMotorSerial,
-          setter: setIndoorMotorSerial,
-        },
-        {
-          id: "outdoorMotorModel",
-          title: "Out-Door Motor Model नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Out-Door Motor Model",
-          value: outdoorMotorModel,
-          setter: setOutdoorMotorModel,
-        },
-        {
-          id: "outdoorMotorSerial",
-          title: "Out-Door Motor Serial नंबर दर्ज करें",
-          type: "text",
-          placeholder: "Out-Door Motor Serial",
-          value: outdoorMotorSerial,
-          setter: setOutdoorMotorSerial,
+          id: "outdoorMotorModel", title: "आउटडोर फैन मोटर — मॉडल और सीरियल नंबर", type: "machinePair",
+          modelValue: outdoorMotorModel, serialValue: outdoorMotorSerial,
+          setModel: setOutdoorMotorModel, setSerial: setOutdoorMotorSerial,
         },
         {
           id: "filterClean",
@@ -5039,10 +5243,11 @@ export default function App() {
               className="no-print"
               style={{
                 marginBottom: "15px",
-                display: "flex",
-                justifyContent: "space-between",
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))",
+                width: "100%",
+                boxSizing: "border-box",
                 gap: "8px",
-                flexWrap: "wrap",
               }}
             >
               <button
@@ -5059,6 +5264,8 @@ export default function App() {
                   setAttSelectedStaffPhone(null);
                 }}
                 style={{
+                  width: "100%",
+                  boxSizing: "border-box",
                   padding: "8px 14px",
                   backgroundColor: "#475569",
                   color: "#fff",
@@ -5072,10 +5279,12 @@ export default function App() {
                 ⬅ मुख्य मेनू (Home) पर वापस जाएं
               </button>
 
-              <button
+              {(inspectedJob || lastSubmittedJob) && <button
                 type="button"
                 onClick={() => setActiveTab("printSheet")}
                 style={{
+                  width: "100%",
+                  boxSizing: "border-box",
                   padding: "8px 14px",
                   backgroundColor: "#1e3a8a",
                   color: "#fff",
@@ -5087,7 +5296,7 @@ export default function App() {
                 }}
               >
                 🖨️ Print Job Sheet
-              </button>
+              </button>}
             </div>
           )}
         </>
@@ -6300,13 +6509,20 @@ export default function App() {
                       <div>
                         <div
                           style={{
-                            display: "flex",
-                            justifyContent: "space-between",
+                            display: "grid",
+                            gridTemplateColumns: "56px minmax(0, 1fr) 56px",
                             alignItems: "center",
+                            columnGap: "8px",
+                            boxSizing: "border-box",
+                            width: "calc(100vw - 20mm)",
+                            maxWidth: "900px",
+                            position: "relative",
+                            left: "50%",
+                            transform: "translateX(-50%)",
                             background: "#ffffff",
                             border: "2px solid #cbd5e1",
                             borderRadius: "12px",
-                            padding: "10px 10mm",
+                            padding: "10px 0",
                             marginBottom: "10px",
                           }}
                         >
@@ -6342,10 +6558,10 @@ export default function App() {
                             ←
                           </button>
 
-                          <div style={{ textAlign: "center" }}>
+                          <div style={{ textAlign: "center", minWidth: 0 }}>
                             <div
                               style={{
-                                fontSize: "18px",
+                                fontSize: "clamp(13px, 4vw, 18px)",
                                 fontWeight: "bold",
                                 color: "#1e3a8a",
                               }}
@@ -6473,6 +6689,31 @@ export default function App() {
                               </div>
                             )}
 
+                            {(currentSlide.id === "staffUniqueId" || currentSlide.id === "custPhone") && (
+                              <button type="button" onClick={() => handleStaffMasterLookup(
+                                currentSlide.id === "staffUniqueId" ? "uniqueId" : "mobile",
+                                currentSlide.id === "staffUniqueId" ? staffUniqueId : jobCustPhone
+                              )} style={{padding:"12px",background:"#0f766e",color:"white",border:0,borderRadius:8,marginTop:8}}>
+                                मास्टर डेटा खोजें और भरें
+                              </button>
+                            )}
+                            {currentSlide.type === "machinePair" && (
+                              <div style={{display:"grid",gap:"12px"}}>
+                                <label>मॉडल नंबर
+                                  <input style={inputStyle} value={currentSlide.modelValue || ""}
+                                    onChange={e=>currentSlide.setModel(e.target.value)} placeholder="Model number" />
+                                </label>
+                                <label>सीरियल नंबर
+                                  <input style={inputStyle} value={currentSlide.serialValue || ""}
+                                    onChange={e=>currentSlide.setSerial(e.target.value)} placeholder="Serial number" />
+                                </label>
+                                <label style={{display:"grid",gap:"6px"}}>
+                                  मॉडल/सीरियल प्लेट की फोटो लें
+                                  <input type="file" accept="image/*" capture="environment"
+                                    onChange={e=>{if(e.target.files?.length){handleSitePhotosChange(e);setStaffMasterMessage("फोटो Job Sheet में जोड़ी गई है। AI OCR अभी कनेक्ट नहीं है; मॉडल और सीरियल नंबर जाँचकर भरें।");}}} />
+                                </label>
+                              </div>
+                            )}
                             {currentSlide.type === "textarea" && (
                               <div
                                 style={{
@@ -6531,8 +6772,19 @@ export default function App() {
                                     key={opt.value}
                                     type="button"
                                     onClick={() => {
-                                      currentSlide.onSelect(opt.value);
-                                      advanceAfterIndex(safeSlideIndex);
+                                      if (currentSlide.id === "amcChoice") {
+                                        // The next slide depends on the selected AMC value.
+                                        // Update state and move to the next index; React will rebuild the slides.
+                                        currentSlide.setter(opt.value);
+                                        setSlideIndex((index) => index + 1);
+                                      } else {
+                                        if (typeof currentSlide.onSelect === "function") {
+                                          currentSlide.onSelect(opt.value);
+                                        } else if (typeof currentSlide.setter === "function") {
+                                          currentSlide.setter(opt.value);
+                                        }
+                                        advanceAfterIndex(safeSlideIndex);
+                                      }
                                     }}
                                     style={choiceBtnStyle(
                                       currentSlide.value === opt.value
@@ -7326,6 +7578,11 @@ export default function App() {
                         📋 जॉब शीट ({jobSheets.length})
                       </button>
 
+                      <button type="button" onClick={() => {setAdminMainTab("amc");setAmcTab("list");}}
+                        style={{padding:"14px",background:"#7c3aed",color:"white",border:0,borderRadius:"8px",fontWeight:"bold",textAlign:"left",cursor:"pointer"}}>
+                        📅 AMC ({amcRecords.length})
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => setAdminMainTab("spares")}
@@ -7994,6 +8251,108 @@ export default function App() {
                               )}
                             </div>
                           )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {adminMainTab === "amc" && (
+                    <div style={{padding:"12px",border:"1px solid #ddd",borderRadius:"8px",display:"grid",gap:"12px"}}>
+                      <h3>📅 AMC</h3>
+                      <div style={{display:"flex",gap:"8px",flexWrap:"wrap"}}>
+                        <button type="button" onClick={()=>setAmcTab("list")} style={{padding:"10px",background:amcTab==="list"?"#7c3aed":"#e5e7eb",color:amcTab==="list"?"white":"black",border:0,borderRadius:"6px"}}>AMC List</button>
+                        <button type="button" onClick={()=>setAmcTab("add")} style={{padding:"10px",background:amcTab==="add"?"#7c3aed":"#e5e7eb",color:amcTab==="add"?"white":"black",border:0,borderRadius:"6px"}}>Convert to AMC</button>
+                      </div>
+                      {amcMessage && <p role="status">{amcMessage}</p>}
+                      {amcTab === "add" ? (
+                        <div style={{display:"grid",gap:"10px"}}>
+                          <label>Unique ID डालें (NS...)</label>
+                          <input style={inputStyle} placeholder="Unique ID" value={amcSelectedId}
+                            onChange={e=>{
+                              const id=e.target.value.trim().toUpperCase();
+                              setAmcSelectedId(id);
+                              const previous=amcRecords.find(a=>a.uniqueId===id);
+                              setAmcStart(previous?.startDate||"");
+                              setAmcEnd(previous?.endDate||"");
+                              setAmcServiceLimit(String(previous?.serviceLimit??4));
+                            }} />
+                          {amcSelectedId && (() => {
+                            const m=masterRecords.find(x=>x.uniqueId===amcSelectedId);
+                            if (!m) return <p style={{color:"#b91c1c"}}>यह ID Machine Master में नहीं मिली। पहले Job Sheet सेव करें।</p>;
+                            const company=m.companyName||m.company||m.customerName||"";
+                            const category=m.categoryType||m.serviceCategory||m.productType||"";
+                            return <div style={{padding:"10px",background:"#f1f5f9",borderRadius:"8px"}}>
+                              <strong>मास्टर डेटा से अपने-आप चुना गया</strong>
+                              <div>कंपनी: {company||"मास्टर में नहीं है"}</div>
+                              <div>कैटेगरी: {category||"मास्टर में नहीं है"}</div>
+                              <div>ग्राहक: {m.customerName} | मोबाइल: {m.mobile}</div>
+                              <div>यूनिट: {m.unitModel} / {m.unitSerial}</div>
+                              <div>इंडोर: {m.indoorModel} / {m.indoorSerial}</div>
+                              <div>आउटडोर: {m.outdoorModel} / {m.outdoorSerial}</div>
+                              <div>कंप्रेसर: {m.compressorModel} / {m.compressorSerial}</div>
+                              <div>इंडोर मोटर: {m.indoorMotorModel} / {m.indoorMotorSerial}</div>
+                              <div>आउटडोर मोटर: {m.outdoorMotorModel} / {m.outdoorMotorSerial}</div>
+                            </div>;
+                          })()}
+                          <label>AMC Start Date</label><input style={inputStyle} type="date" value={amcStart} onChange={e=>setAmcStart(e.target.value)}/>
+                          <label>AMC End Date</label><input style={inputStyle} type="date" value={amcEnd} onChange={e=>setAmcEnd(e.target.value)}/>
+                          <label>Included Service Visits</label><input style={inputStyle} type="number" min="0" value={amcServiceLimit} onChange={e=>setAmcServiceLimit(e.target.value)}/>
+                          <button type="button" disabled={amcBusy} onClick={saveAmcContract} style={{padding:"12px",background:"#166534",color:"white",border:0,borderRadius:"6px"}}>{amcBusy?"Saving...":"Convert to AMC"}</button>
+                        </div>
+                      ) : (
+                        <div style={{display:"grid",gap:"10px"}}>
+                          {(() => {
+                            const companies=[...new Set(amcRecords.map(a=>a.company).filter(Boolean))].sort();
+                            const categories=[...new Set(amcRecords.filter(a=>a.company===amcCompanyFilter).map(a=>a.category).filter(Boolean))].sort();
+                            const selected=amcRecords.filter(a=>a.company===amcCompanyFilter && a.category===amcCategoryFilter);
+                            const detail=selected.find(a=>a.uniqueId===amcExpandedId);
+                            const navButton=(label,onClick,active=false)=> <button type="button" onClick={onClick} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",padding:"12px",border:"1px solid #cbd5e1",borderRadius:"8px",background:active?"#e0f2fe":"#fff",color:"#0f172a",textAlign:"left",cursor:"pointer",fontWeight:600}}>{label}<span aria-hidden="true">→</span></button>;
+                            return <div style={{display:"grid",gap:"12px",width:"100%"}}>
+                              <div style={{display:"flex",gap:"6px",flexWrap:"wrap",alignItems:"center"}}>
+                                <button type="button" onClick={()=>{setAmcCompanyFilter("");setAmcCategoryFilter("");setAmcExpandedId("");}}>1. Company</button>
+                                {amcCompanyFilter && <><span>→</span><button type="button" onClick={()=>{setAmcCategoryFilter("");setAmcExpandedId("");}}>2. {amcCompanyFilter}</button></>}
+                                {amcCategoryFilter && <><span>→</span><button type="button" onClick={()=>setAmcExpandedId("")}>3. {amcCategoryFilter}</button></>}
+                                {detail && <><span>→</span><strong>4. Machine Details</strong></>}
+                              </div>
+                              {!amcCompanyFilter ? <>
+                                <h4>1. Company</h4>
+                                {companies.map(c=>navButton(`${c} — ${amcRecords.filter(a=>a.company===c).length} मशीन`,()=>{setAmcCompanyFilter(c);setAmcCategoryFilter("");setAmcExpandedId("");}))}
+                              </> : !amcCategoryFilter ? <>
+                                <h4>2. {amcCompanyFilter} — Service Category</h4>
+                                {categories.map(c=>navButton(`${c} — ${amcRecords.filter(a=>a.company===amcCompanyFilter&&a.category===c).length} मशीन`,()=>{setAmcCategoryFilter(c);setAmcExpandedId("");}))}
+                              </> : !detail ? <>
+                                <h4>3. {amcCategoryFilter} — Unique ID / Machine List ({selected.length})</h4>
+                                {selected.map(a=>navButton(`${a.uniqueId} — ${a.customerName||""}`,()=>setAmcExpandedId(a.uniqueId)))}
+                              </> : (()=>{
+                                const a=detail,m=masterRecords.find(x=>x.uniqueId===a.uniqueId),jobs=amcJobsFor(a.uniqueId);
+                                const completed=jobs.filter(j=>j.status==="Completed").length;
+                                const expired=a.endDate && a.endDate < new Date().toISOString().slice(0,10);
+                                const soon=a.endDate && !expired && (new Date(a.endDate)-new Date())/86400000 <= 30;
+                                const fields=[
+                                  ["1. Unique ID",a.uniqueId],["2. Company",a.company],["3. Service Category",a.category],
+                                  ["4. Customer",a.customerName],["5. Mobile",a.mobile],["6. Address",m?.address],
+                                  ["7. AMC Start",a.startDate],["8. AMC End",a.endDate],
+                                  ["9. Status",expired?"Expired":soon?"Expiring soon":"Active"],
+                                  ["10. Service Visits",`${completed}/${a.serviceLimit||0}`],
+                                  ["11. Unit Model",m?.unitModel],["12. Unit Serial",m?.unitSerial],
+                                  ["13. Indoor Model",m?.indoorModel],["14. Indoor Serial",m?.indoorSerial],
+                                  ["15. Outdoor Model",m?.outdoorModel],["16. Outdoor Serial",m?.outdoorSerial],
+                                  ["17. Compressor Model",m?.compressorModel],["18. Compressor Serial",m?.compressorSerial],
+                                  ["19. Indoor Motor Model",m?.indoorMotorModel],["20. Indoor Motor Serial",m?.indoorMotorSerial],
+                                  ["21. Outdoor Motor Model",m?.outdoorMotorModel],["22. Outdoor Motor Serial",m?.outdoorMotorSerial]
+                                ];
+                                return <div style={{display:"grid",gap:"10px"}}>
+                                  <h4>4. Machine Details & Service History</h4>
+                                  {fields.map(([label,value])=><div key={label} style={{display:"grid",gridTemplateColumns:"minmax(110px,40%) minmax(0,1fr)",gap:"12px",padding:"10px",borderBottom:"1px solid #e2e8f0",textAlign:"left",overflowWrap:"anywhere"}}><strong>{label}</strong><span>{value||"—"}</span></div>)}
+                                  <h4>Service History ({jobs.length})</h4>
+                                  {jobs.length===0?<p>अभी कोई सर्विस रिकॉर्ड नहीं है।</p>:jobs.map((j,i)=><div key={j.id||i} style={{padding:"10px",borderBottom:"1px solid #e2e8f0"}}>{i+1}. {j.jobSheetNo||j.id} — {j.status} — {j.faultDetails||j.desc||""}</div>)}
+                                  {completed>=3 && <p style={{color:"#b45309"}}>⚠️ बार-बार सर्विस हुई है; मशीन की जाँच करें।</p>}
+                                  <button type="button" onClick={()=>{setAmcSelectedId(a.uniqueId);setAmcCompany(a.company||"");setAmcCategory(a.category||"");setAmcStart(a.startDate||"");setAmcEnd(a.endDate||"");setAmcServiceLimit(String(a.serviceLimit??4));setAmcTab("add");}}>Edit AMC</button>
+                                </div>;
+                              })()}
+                            </div>;
+                          })()}
+                          {amcRecords.length===0 && <p>AMC रिकॉर्ड नहीं है। पहले Job Sheet सेव करें, फिर Convert to AMC खोलें।</p>}
                         </div>
                       )}
                     </div>
