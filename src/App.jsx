@@ -2069,6 +2069,7 @@ export default function App() {
 
   const [custPhone, setCustPhone] = useState("");
   const [custLoggedIn, setCustLoggedIn] = useState(false);
+  const [customerLoginByUid, setCustomerLoginByUid] = useState(false);
   const [custNameInput, setCustNameInput] = useState("");
   const [custAddressInput, setCustAddressInput] = useState("");
   const [categoryType, setCategoryType] = useState("HVAC & Refrigeration");
@@ -3417,14 +3418,58 @@ export default function App() {
     setIsSignatureModalOpen(false);
   };
 
-  const handleCustomerLogin = (e) => {
+  // The existing Customer Portal entry field accepts either a mobile or a machine ID.
+  // No new visual panel is added. Unique ID access is complaint-only; it does not
+  // grant permission to browse the customer's private job history or contact details.
+  const handleCustomerLogin = async (e) => {
     e.preventDefault();
-    if (custPhone.length < 10) {
-      alert("कृपया सही 10 अंकों का मोबाइल नंबर दर्ज करें!");
+    const value = String(custPhone || "").trim();
+    const phone = value.replace(/\D/g, "");
+    setCustomerFoundMachine(null);
+    setCustomerLookupStatus("");
+    if (/^\d{10}$/.test(value)) {
+      setCustPhone(phone);
+      setCustomerLoginByUid(false);
+      setCustLoggedIn(true);
+      recordUserLogin(phone, "customer", "Customer (mobile)");
       return;
     }
-    setCustLoggedIn(true);
-    recordUserLogin(custPhone, "customer", "Customer (" + custPhone + ")");
+    const id = value.toUpperCase();
+    if (!/^[A-Z0-9_-]{4,48}$/.test(id)) {
+      alert("सही 10 अंकों का मोबाइल नंबर या मशीन Unique ID दर्ज करें।");
+      return;
+    }
+    try {
+      setCustomerLookupBusy(true);
+      const machineSnap = await getDoc(doc(db, "machine_master", id));
+      if (!machineSnap.exists()) {
+        alert("यह Unique ID नहीं मिली। कृपया नंबर जाँचें।");
+        return;
+      }
+      const machine = {...machineSnap.data(), uniqueId: machineSnap.id};
+      const linkedPhone = String(machine.customerPhone || machine.mobile || "").replace(/\D/g, "").slice(-10);
+      const name = String(machine.customerName || machine.companyName || "").trim();
+      const address = String(machine.address || machine.customerAddress || "").trim();
+      if (!name || !address) {
+        alert("इस मशीन के मास्टर रिकॉर्ड में ग्राहक का नाम या पता अधूरा है। एडमिन से अपडेट कराएँ।");
+        return;
+      }
+      setCustPhone(linkedPhone);
+      setCustomerLoginByUid(true);
+      setCustomerFoundMachine(machine);
+      setCustomerMachineLookup(machine.uniqueId);
+      setCustNameInput(name);
+      setCustAddressInput(address);
+      if (machine.categoryType) setCategoryType(machine.categoryType);
+      if (machine.productType) setProductType(machine.productType);
+      setCustLoggedIn(true);
+      // Never expose the master contact details or earlier jobs to a caller
+      // who only knows the Unique ID.
+    } catch (error) {
+      alert("मशीन खोजने में समस्या: " + (error?.message || String(error)));
+    } finally {
+      setCustomerLookupBusy(false);
+    }
   };
 
   const selectCategoryValue = (cat) => {
@@ -3462,7 +3507,7 @@ export default function App() {
     const hours = String(now.getHours()).padStart(2, "0");
     const minutes = String(now.getMinutes()).padStart(2, "0");
 
-    const jobSheetNo = "COMP" + custPhone.slice(-4) + day + month + hours + minutes + String(now.getSeconds()).padStart(2,"0") + String(now.getMilliseconds()).padStart(3,"0");
+    const jobSheetNo = "COMP" + (custPhone.slice(-4) || "UNIT") + day + month + hours + minutes + String(now.getSeconds()).padStart(2,"0") + String(now.getMilliseconds()).padStart(3,"0");
 
     const currentPhotosSnapshot = [...custPhotos];
     const uploadedCustUrls = currentPhotosSnapshot
@@ -3472,7 +3517,7 @@ export default function App() {
     const newEntry = {
       jobSheetNo,
       customerName: custNameInput,
-      customerPhone: custPhone,
+      customerPhone: customerLoginByUid ? (String(customerFoundMachine?.customerPhone || customerFoundMachine?.mobile || "").replace(/\D/g, "").slice(-10)) : custPhone,
       uniqueId: customerFoundMachine?.uniqueId || "",
       sourceMachineUniqueId: customerFoundMachine?.uniqueId || "",
       unitModel: customerFoundMachine?.unitModel || "",
@@ -3558,11 +3603,9 @@ export default function App() {
       .catch((err) => console.error(err));
 
     setProblemDesc("");
-    setCustNameInput("");
-    setCustAddressInput("");
+    if (!customerLoginByUid) { setCustNameInput(""); setCustAddressInput(""); }
     setCustPhotos([]);
-    setCustomerFoundMachine(null);
-    setCustomerMachineLookup("");
+    if (!customerLoginByUid) { setCustomerFoundMachine(null); setCustomerMachineLookup(""); }
     setCustomerLookupStatus("");
     alert(
       "शिकायत सफलतापूर्वक दर्ज हो गई!\nआपका कंप्लेंट नंबर है:\n" + jobSheetNo
@@ -5821,12 +5864,12 @@ export default function App() {
               style={{ display: "flex", flexDirection: "column", gap: "12px" }}
             >
               <p style={{ margin: "0", fontSize: "13px", color: "#64748b" }}>
-                अपनी शिकायतें और पूरी हुई जॉब-शीट देखने के लिए अपना मोबाइल नंबर दर्ज करें:
+                शिकायत के लिए मोबाइल नंबर या मशीन Unique ID दर्ज करें:
               </p>
               <input
-                type="tel"
-                maxLength="10"
-                placeholder="मोबाइल नंबर दर्ज करें"
+                type="text"
+                maxLength="48"
+                placeholder="मोबाइल नंबर / Unique ID दर्ज करें"
                 value={custPhone}
                 onChange={(e) => setCustPhone(e.target.value)}
                 style={inputStyle}
@@ -5862,11 +5905,11 @@ export default function App() {
                 }}
               >
                 <span>
-                  स्वागत है! मोबाइल: <strong>{custPhone}</strong>
+                  {customerLoginByUid ? "मशीन की शिकायत दर्ज करें" : <>स्वागत है! मोबाइल: <strong>{custPhone}</strong></>}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setCustLoggedIn(false)}
+                  onClick={() => { setCustLoggedIn(false); setCustomerLoginByUid(false); setCustPhone(""); setCustomerFoundMachine(null); setCustNameInput(""); setCustAddressInput(""); }}
                   style={{
                     padding: "4px 8px",
                     background: "#dc3545",
@@ -5895,30 +5938,6 @@ export default function App() {
                 <h4 style={{ margin: "0", color: "#007bff" }}>
                   नई शिकायत दर्ज करें (New Complaint)
                 </h4>
-                <div style={{padding:"12px",border:"1px solid #93c5fd",borderRadius:"8px",background:"#eff6ff"}}>
-                  <label style={{fontSize:"13px",fontWeight:700,display:"block",marginBottom:"7px"}}>
-                    🔎 मशीन Unique ID से खोजें (पहले से दर्ज मशीन)
-                  </label>
-                  <div style={{display:"flex",gap:"7px",flexWrap:"wrap"}}>
-                    <input type="text" value={customerMachineLookup}
-                      onChange={e=>{setCustomerMachineLookup(e.target.value.toUpperCase());setCustomerFoundMachine(null);setCustomerLookupStatus("");}}
-                      placeholder="Machine Unique ID" style={{...inputStyle,flex:"1 1 160px",minWidth:0}} />
-                    <button type="button" onClick={lookupCustomerMachine} disabled={customerLookupBusy}
-                      style={{padding:"9px 13px",background:"#1d4ed8",color:"white",border:0,borderRadius:"6px",fontWeight:700}}>
-                      {customerLookupBusy ? "खोज रहे हैं…" : "खोजें"}
-                    </button>
-                  </div>
-                  {customerLookupStatus && <div role="status" style={{fontSize:"12px",marginTop:"7px"}}>{customerLookupStatus}</div>}
-                  {customerFoundMachine && <div style={{fontSize:"12px",marginTop:"6px"}}>
-                    <b>Unique ID:</b> {customerFoundMachine.uniqueId}<br/>
-                    <b>मशीन:</b> {customerFoundMachine.productType || "-"}<br/>
-                    {(["Split AC","Window AC","Inverter AC","Cassette AC","Ductable AC","VRF Unit","VRV Unit","AHU Unit","VRV / VRF System","Split / Window AC"].includes(customerFoundMachine.productType)) ? <>
-                      <b>Indoor:</b> {customerFoundMachine.indoorModel || "-"} / {customerFoundMachine.indoorSerial || "-"}<br/>
-                      <b>Compressor:</b> {customerFoundMachine.compressorModel || "-"} / {customerFoundMachine.compressorSerial || "-"}<br/>
-                      <b>Outdoor:</b> {customerFoundMachine.outdoorModel || "-"} / {customerFoundMachine.outdoorSerial || "-"}
-                    </> : <><b>Unit:</b> {customerFoundMachine.unitModel || "-"} / {customerFoundMachine.unitSerial || "-"}</>}
-                  </div>}
-                </div>
 
                 {!customerFoundMachine && <>
                 <label style={{ fontWeight: "bold", fontSize: "13px" }}>
@@ -6070,7 +6089,7 @@ export default function App() {
                 </button>
               </form>
 
-              <div>
+              {!customerLoginByUid && <div>
                 <h4 style={{ margin: "0 0 10px 0" }}>
                   आपकी शिकायतें और जॉब हिस्ट्री:
                 </h4>
@@ -6135,7 +6154,7 @@ export default function App() {
                       );
                     })
                 )}
-              </div>
+              </div>}
             </div>
           )}
         </div>
