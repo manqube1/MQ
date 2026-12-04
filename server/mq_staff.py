@@ -21,6 +21,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         if not self.allowed(): return self.reply(403,{'error':'Origin not allowed'})
         self.send_response(204); self.send_header('Access-Control-Allow-Origin',self.origin()); self.send_header('Access-Control-Allow-Methods','POST, OPTIONS'); self.send_header('Access-Control-Allow-Headers','Authorization, Content-Type'); self.send_header('Vary','Origin'); self.end_headers()
+    def do_GET(self):
+        if not self.allowed(): return self.reply(403,{'error':'Origin not allowed'})
+        if self.path!='/health': return self.reply(404,{'error':'Unknown route'})
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:11434/api/tags',timeout=3) as r:
+                models=json.load(r).get('models',[])
+            ready=any(m.get('name')==os.environ.get('MQ_STAFF_MODEL','qwen2.5:0.5b') for m in models)
+            self.reply(200,{'ready':ready})
+        except Exception: self.reply(503,{'ready':False})
     def do_POST(self):
         if not self.allowed(): return self.reply(403,{'error':'Origin not allowed'})
         token=self.headers.get('Authorization','').removeprefix('Bearer ')

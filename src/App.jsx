@@ -6181,19 +6181,10 @@ export default function App() {
               <h3 style={{ margin: 0, overflowWrap: "anywhere" }}>
                 {staffLoggedIn ? (currentStaffName?.trim() || "स्टाफ") : "फ़ील्ड स्टाफ लॉगिन"}
               </h3>
-              {staffLoggedIn && isAuthorizedStaff && (
-                <button
-                  type="button"
-                  onClick={() => setManqubeHelpOpen((wasOpen) => !wasOpen)}
-                  aria-expanded={manqubeHelpOpen}
-                  style={{ padding: "10px 12px", background: "#1d4ed8", color: "#fff", border: 0, borderRadius: "8px", fontWeight: 700, cursor: "pointer", fontSize: "13px" }}
-                >
-                  🤖 MQ_AI
-                </button>
-              )}
+
             </div>
           )}
-          {!isFillingJobSheet && staffLoggedIn && isAuthorizedStaff && manqubeHelpOpen && <MQ_AI />}
+          {!isFillingJobSheet && staffLoggedIn && isAuthorizedStaff && <MQ_AI />}
           {!staffLoggedIn ? (
             <div>
               {otpStep === 1 ? (
