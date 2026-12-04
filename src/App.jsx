@@ -2075,6 +2075,30 @@ export default function App() {
   const [productType, setProductType] = useState("Split AC");
   const [problemDesc, setProblemDesc] = useState("");
   const [custPhotos, setCustPhotos] = useState([]);
+  const [customerMachineLookup, setCustomerMachineLookup] = useState("");
+  const [customerFoundMachine, setCustomerFoundMachine] = useState(null);
+  const [customerLookupStatus, setCustomerLookupStatus] = useState("");
+  const [customerLookupBusy, setCustomerLookupBusy] = useState(false);
+  // Unique ID selects a MACHINE, not a previous job: complaints are separate events.
+  const lookupCustomerMachine = async () => {
+    const id = customerMachineLookup.trim().toUpperCase();
+    if (!id) { setCustomerLookupStatus("कृपया मशीन Unique ID डालें।"); return; }
+    setCustomerLookupBusy(true);
+    setCustomerLookupStatus("मशीन खोजी जा रही है…");
+    setCustomerFoundMachine(null);
+    try {
+      const snap = await getDoc(doc(db, "machine_master", id));
+      if (!snap.exists()) { setCustomerLookupStatus("इस Unique ID की मशीन नहीं मिली। नंबर जाँचें।"); return; }
+      const machine = { ...snap.data(), uniqueId: snap.id };
+      setCustomerFoundMachine(machine);
+      setCustNameInput(machine.customerName || machine.companyName || "");
+      setCustAddressInput(machine.address || machine.customerAddress || "");
+      if (machine.categoryType) setCategoryType(machine.categoryType);
+      if (machine.productType) setProductType(machine.productType);
+      setCustomerLookupStatus("✅ मशीन मिल गई। अब केवल समस्या लिखें और जरूरत हो तो फोटो जोड़ें।");
+    } catch (err) { setCustomerLookupStatus("खोज नहीं हो पाई: " + (err?.message || String(err))); }
+    finally { setCustomerLookupBusy(false); }
+  };
 
   const handleCustPhotoChange = (e) => {
     const files = Array.from(e.target.files || []);
@@ -3425,7 +3449,7 @@ export default function App() {
     }
   };
 
-  const handleNewComplaint = (e) => {
+  const handleNewComplaint = async (e) => {
     e.preventDefault();
     if (!custNameInput.trim() || !custAddressInput.trim()) {
       alert("कृपया कस्टमर का पूरा नाम और पता दर्ज करें!");
@@ -3438,7 +3462,7 @@ export default function App() {
     const hours = String(now.getHours()).padStart(2, "0");
     const minutes = String(now.getMinutes()).padStart(2, "0");
 
-    const jobSheetNo = "COMP" + custPhone + day + month + hours + minutes;
+    const jobSheetNo = "COMP" + custPhone.slice(-4) + day + month + hours + minutes + String(now.getSeconds()).padStart(2,"0") + String(now.getMilliseconds()).padStart(3,"0");
 
     const currentPhotosSnapshot = [...custPhotos];
     const uploadedCustUrls = currentPhotosSnapshot
@@ -3449,6 +3473,16 @@ export default function App() {
       jobSheetNo,
       customerName: custNameInput,
       customerPhone: custPhone,
+      uniqueId: customerFoundMachine?.uniqueId || "",
+      sourceMachineUniqueId: customerFoundMachine?.uniqueId || "",
+      unitModel: customerFoundMachine?.unitModel || "",
+      unitSerial: customerFoundMachine?.unitSerial || "",
+      indoorModel: customerFoundMachine?.indoorModel || "",
+      indoorSerial: customerFoundMachine?.indoorSerial || "",
+      outdoorModel: customerFoundMachine?.outdoorModel || "",
+      outdoorSerial: customerFoundMachine?.outdoorSerial || "",
+      compressorModel: customerFoundMachine?.compressorModel || "",
+      compressorSerial: customerFoundMachine?.compressorSerial || "",
       customerAddress: custAddressInput,
       product: "[" + categoryType + "] " + productType,
       faultDetails: problemDesc,
@@ -3472,7 +3506,14 @@ export default function App() {
       sparePartModel: "-",
     };
 
-    setJobSheets([newEntry, ...jobSheets]);
+    // पहले Firestore में सेव की पुष्टि लें; गलती पर फॉर्म साफ न करें।
+    try {
+      await setDoc(doc(db, "jobs", jobSheetNo), newEntry);
+    } catch (err) {
+      alert("शिकायत सेव नहीं हुई। जानकारी सुरक्षित है। कारण: " + (err?.message || String(err)));
+      return;
+    }
+    setJobSheets(prev => [newEntry, ...prev]);
 
     // ऑनलाइन कम्प्लेंट दर्ज होते ही Telegram और Instagram दोनों पर नोटिस भेजें
     if (navigator.onLine) {
@@ -3492,7 +3533,7 @@ export default function App() {
       );
     }
 
-    setDoc(doc(db, "jobs", jobSheetNo), newEntry)
+    Promise.resolve()
       .then(() => {
         currentPhotosSnapshot.forEach(async (item) => {
           if (!item.uploadedUrl && item.file) {
@@ -3520,6 +3561,9 @@ export default function App() {
     setCustNameInput("");
     setCustAddressInput("");
     setCustPhotos([]);
+    setCustomerFoundMachine(null);
+    setCustomerMachineLookup("");
+    setCustomerLookupStatus("");
     alert(
       "शिकायत सफलतापूर्वक दर्ज हो गई!\nआपका कंप्लेंट नंबर है:\n" + jobSheetNo
     );
@@ -3853,12 +3897,17 @@ export default function App() {
     setJobCustAddress(comp.customerAddress || "");
     setCategoryType(comp.categoryType || "HVAC & Refrigeration");
     setProductType(comp.productType || "Split AC");
+    const master = masterRecords.find(m => String(m.uniqueId || "").toUpperCase() === String(comp.uniqueId || "").toUpperCase());
+    if (master) applyStaffMaster(master);
+    else {
+      setUnitModel(comp.unitModel || ""); setUnitSerial(comp.unitSerial || "");
+      setIndoorModel(comp.indoorModel || ""); setIndoorSerial(comp.indoorSerial || "");
+      setCompressorModel(comp.compressorModel || ""); setCompressorSerial(comp.compressorSerial || "");
+      setOutdoorModel(comp.outdoorModel || ""); setOutdoorSerial(comp.outdoorSerial || "");
+    }
     setFaultDetails(comp.faultDetails || comp.desc || "");
-    setWorkDone(
-      comp.productType === "Cooler"
-        ? "कूलर जनरल सर्विस एवं केमिकल/पानी से सफाई"
-        : comp.desc || ""
-    );
+    // New service work must be entered by staff, not copied from complaint/history.
+    setWorkDone("");
     setSparePartOption(
       comp.sparePartOption && comp.sparePartOption !== "-"
         ? comp.sparePartOption
@@ -3925,7 +3974,7 @@ export default function App() {
       customerName: jobCustName, customerAddress: jobCustAddress,
       productType, unitCapacity, coolerCapacity,
     });
-    if (!String(staffUniqueId || "").trim() && !selectedComplaint?.jobSheetNo && !identityPrefix) {
+    if (!String(staffUniqueId || "").trim() && !identityPrefix) {
       alert("Unique ID नहीं बन सकती: ग्राहक के 3 अंग्रेजी अक्षर, एरिया का अंग्रेजी अक्षर और प्रोडक्ट चुनें। पहले यह जानकारी सुधारें।");
       return;
     }
@@ -3935,9 +3984,8 @@ export default function App() {
     const hours = String(now.getHours()).padStart(2, "0");
     const minutes = String(now.getMinutes()).padStart(2, "0");
 
-    const jobSheetNo = selectedComplaint
-      ? selectedComplaint.jobSheetNo
-      : "JS" + jobCustPhone.slice(-4) + day + month + hours + minutes;
+    const jobSheetNo = "JS" + jobCustPhone.slice(-4) + day + month + hours + minutes
+      + String(now.getSeconds()).padStart(2,"0") + String(now.getMilliseconds()).padStart(3,"0");
 
     const activeUsedParts = isUsedPartSelected
       ? usedParts.filter(
@@ -3953,7 +4001,7 @@ export default function App() {
 
     // Keep identity photos only for units that still lack one or both numbers.
     const machineFields = usesIndoorOutdoorIdentity
-      ? { indoorModel: [indoorModel, indoorSerial], outdoorModel: [outdoorModel, outdoorSerial] }
+      ? { indoorModel: [indoorModel, indoorSerial], compressorModel: [compressorModel, compressorSerial], outdoorModel: [outdoorModel, outdoorSerial] }
       : usesUnitIdentity
         ? { unitModel: [unitModel, unitSerial] }
         : {};
@@ -4006,6 +4054,7 @@ export default function App() {
 
     const updatedRecord = {
       jobSheetNo,
+      sourceComplaintNo: selectedComplaint?.jobSheetNo || "",
       amc: selectedComplaint?.amc || "NO",
       uniqueId: staffUniqueId.trim(),
       billNo: billNo || "-",
@@ -4052,8 +4101,8 @@ export default function App() {
       indoorSerial: usesIndoorOutdoorIdentity ? indoorSerial || "-" : "-",
       outdoorModel: usesIndoorOutdoorIdentity ? outdoorModel || "-" : "-",
       outdoorSerial: usesIndoorOutdoorIdentity ? outdoorSerial || "-" : "-",
-      compressorModel: "-",
-      compressorSerial: "-",
+      compressorModel: usesIndoorOutdoorIdentity ? compressorModel || "-" : "-",
+      compressorSerial: usesIndoorOutdoorIdentity ? compressorSerial || "-" : "-",
       indoorMotorModel: "-",
       indoorMotorSerial: "-",
       outdoorMotorModel: "-",
@@ -4807,6 +4856,11 @@ export default function App() {
             id: "indoorModel", title: "इंडोर का मॉडल नंबर और इंडोर का सीरियल नंबर", type: "machinePair",
             modelValue: indoorModel, serialValue: indoorSerial,
             setModel: setIndoorModel, setSerial: setIndoorSerial,
+          },
+          {
+            id: "compressorModel", title: "कंप्रेसर का मॉडल नंबर और कंप्रेसर का सीरियल नंबर", type: "machinePair",
+            modelValue: compressorModel, serialValue: compressorSerial,
+            setModel: setCompressorModel, setSerial: setCompressorSerial,
           },
           {
             id: "outdoorModel", title: "आउटडोर का मॉडल नंबर और आउटडोर का सीरियल नंबर", type: "machinePair",
@@ -5841,7 +5895,32 @@ export default function App() {
                 <h4 style={{ margin: "0", color: "#007bff" }}>
                   नई शिकायत दर्ज करें (New Complaint)
                 </h4>
+                <div style={{padding:"12px",border:"1px solid #93c5fd",borderRadius:"8px",background:"#eff6ff"}}>
+                  <label style={{fontSize:"13px",fontWeight:700,display:"block",marginBottom:"7px"}}>
+                    🔎 मशीन Unique ID से खोजें (पहले से दर्ज मशीन)
+                  </label>
+                  <div style={{display:"flex",gap:"7px",flexWrap:"wrap"}}>
+                    <input type="text" value={customerMachineLookup}
+                      onChange={e=>{setCustomerMachineLookup(e.target.value.toUpperCase());setCustomerFoundMachine(null);setCustomerLookupStatus("");}}
+                      placeholder="Machine Unique ID" style={{...inputStyle,flex:"1 1 160px",minWidth:0}} />
+                    <button type="button" onClick={lookupCustomerMachine} disabled={customerLookupBusy}
+                      style={{padding:"9px 13px",background:"#1d4ed8",color:"white",border:0,borderRadius:"6px",fontWeight:700}}>
+                      {customerLookupBusy ? "खोज रहे हैं…" : "खोजें"}
+                    </button>
+                  </div>
+                  {customerLookupStatus && <div role="status" style={{fontSize:"12px",marginTop:"7px"}}>{customerLookupStatus}</div>}
+                  {customerFoundMachine && <div style={{fontSize:"12px",marginTop:"6px"}}>
+                    <b>Unique ID:</b> {customerFoundMachine.uniqueId}<br/>
+                    <b>मशीन:</b> {customerFoundMachine.productType || "-"}<br/>
+                    {(["Split AC","Window AC","Inverter AC","Cassette AC","Ductable AC","VRF Unit","VRV Unit","AHU Unit","VRV / VRF System","Split / Window AC"].includes(customerFoundMachine.productType)) ? <>
+                      <b>Indoor:</b> {customerFoundMachine.indoorModel || "-"} / {customerFoundMachine.indoorSerial || "-"}<br/>
+                      <b>Compressor:</b> {customerFoundMachine.compressorModel || "-"} / {customerFoundMachine.compressorSerial || "-"}<br/>
+                      <b>Outdoor:</b> {customerFoundMachine.outdoorModel || "-"} / {customerFoundMachine.outdoorSerial || "-"}
+                    </> : <><b>Unit:</b> {customerFoundMachine.unitModel || "-"} / {customerFoundMachine.unitSerial || "-"}</>}
+                  </div>}
+                </div>
 
+                {!customerFoundMachine && <>
                 <label style={{ fontWeight: "bold", fontSize: "13px" }}>
                   कस्टमर का पूरा नाम (Customer Name):
                 </label>
@@ -5849,6 +5928,7 @@ export default function App() {
                   type="text"
                   placeholder="अपना पूरा नाम दर्ज करें"
                   value={custNameInput}
+                  readOnly={Boolean(customerFoundMachine)}
                   onChange={(e) => setCustNameInput(e.target.value)}
                   style={inputStyle}
                   required
@@ -5861,6 +5941,7 @@ export default function App() {
                   rows="2"
                   placeholder="लोकेशन/पता विस्तार से लिखें..."
                   value={custAddressInput}
+                  readOnly={Boolean(customerFoundMachine)}
                   onChange={(e) => setCustAddressInput(e.target.value)}
                   style={inputStyle}
                   required
@@ -5871,6 +5952,7 @@ export default function App() {
                 </label>
                 <select
                   value={categoryType}
+                  disabled={Boolean(customerFoundMachine)}
                   onChange={handleCategoryChange}
                   style={inputStyle}
                 >
@@ -5889,6 +5971,7 @@ export default function App() {
                 </label>
                 <select
                   value={productType}
+                  disabled={Boolean(customerFoundMachine)}
                   onChange={(e) => setProductType(e.target.value)}
                   style={inputStyle}
                 >
@@ -5901,6 +5984,8 @@ export default function App() {
                     </option>
                   ))}
                 </select>
+
+                </>}
 
                 <label style={{ fontWeight: "bold", fontSize: "13px" }}>
                   समस्या का विवरण:
