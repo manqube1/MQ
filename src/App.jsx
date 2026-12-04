@@ -2377,6 +2377,9 @@ export default function App() {
   const [staffAmcChoice, setStaffAmcChoice] = useState("");
   const [staffUniqueId, setStaffUniqueId] = useState("");
   const [staffMasterMessage, setStaffMasterMessage] = useState("");
+  const [staffLookupInput, setStaffLookupInput] = useState("");
+  const [staffLookupMatches, setStaffLookupMatches] = useState([]);
+  const [staffLookupBusy, setStaffLookupBusy] = useState(false);
   const findStaffMaster = (key, value) => {
     if (!String(value || "").trim()) return null;
     try {
@@ -2388,9 +2391,12 @@ export default function App() {
   };
   const applyStaffMaster = (record) => {
     if (!record) return;
-    setJobCustName(record.customerName || "");
-    setJobCustAddress(record.address || "");
-    setJobCustPhone(record.mobile || "");
+    setJobCustName(record.customerName || record.companyName || "");
+    setJobCustAddress(record.address || record.customerAddress || "");
+    setJobCustPhone(record.mobile || record.customerPhone || "");
+    if (record.categoryType) setCategoryType(record.categoryType);
+    if (record.productType) setProductType(record.productType);
+    if (record.uniqueId) setStaffUniqueId(String(record.uniqueId).toUpperCase());
     setUnitModel(record.unitModel || ""); setUnitSerial(record.unitSerial || "");
     setIndoorModel(record.indoorModel || ""); setIndoorSerial(record.indoorSerial || "");
     setOutdoorModel(record.outdoorModel || ""); setOutdoorSerial(record.outdoorSerial || "");
@@ -2498,6 +2504,16 @@ export default function App() {
   const isAirCoolerSelected = productType === "Cooler";
   const isFridgeOrWCSelected = checkIsFridgeOrWaterCooler(productType);
   const isSinglePhaseSelected = checkIsSinglePhase(productType);
+  // Only these HVAC products have independently identified indoor and outdoor units.
+  // Historical combined VRV/VRF values are accepted for editing older records.
+  const usesIndoorOutdoorIdentity = categoryType === "HVAC & Refrigeration" && [
+    "Split AC", "Window AC", "Inverter AC", "Cassette AC", "Ductable AC",
+    "VRF Unit", "VRV Unit", "VRV / VRF System", "AHU Unit",
+    "Split / Window AC",
+  ].includes(productType);
+  const usesUnitIdentity = (categoryType === "HVAC & Refrigeration" && !usesIndoorOutdoorIdentity)
+    || categoryType === "Electrical Work";
+
 
   // =========================================================
   // OFFLINE QUEUE & SERVER SYNC ENGINE
@@ -3767,15 +3783,71 @@ export default function App() {
     }
   };
 
+  // एक शिकायत को एक मशीन से जोड़ें। पूरी हो चुकी जॉब को नई शिकायत समझकर न खोलें।
+  const selectStaffLookupMatch = (item) => {
+    if (item.kind === "complaint") {
+      handleFillComplaintToNewJob(item.record);
+      setStaffMasterMessage("✅ दर्ज शिकायत मिल गई — जानकारी भर दी गई है। मॉडल/सीरियल नंबर जाँच लें।");
+    } else {
+      resetJobForm();
+      applyStaffMaster(item.record);
+      setStaffLookupInput(String(item.record.uniqueId || ""));
+      setStaffLookupMatches([]);
+      setStaffMasterMessage("✅ मशीन रिकॉर्ड मिला — अब इस मशीन की नई जॉब शीट भरें।");
+    }
+    setSlideIndex(0);
+  };
+
+  const searchStaffJobRecords = async () => {
+    const raw = staffLookupInput.trim();
+    if (!raw) { setStaffMasterMessage("Unique ID, शिकायत नंबर या मोबाइल नंबर लिखें।"); return; }
+    const term = raw.toUpperCase();
+    setStaffLookupBusy(true);
+    setStaffLookupMatches([]);
+    setStaffMasterMessage("रिकॉर्ड खोज रहे हैं…");
+    try {
+      // केवल pending शिकायतों को भरने के लिए चुनें; पूर्ण जॉब का नंबर दुबारा इस्तेमाल न करें।
+      const visibleJobs = filterJobsForCurrentStaff(jobSheets);
+      const complaints = visibleJobs.filter(j => {
+        if (j.status === "Completed") return false;
+        return [j.uniqueId, j.jobSheetNo, j.id, j.customerPhone].some(v =>
+          String(v || "").trim().toUpperCase() === term);
+      }).map(record => ({kind:"complaint", record,
+        key:"job:" + String(record.jobSheetNo || record.id),
+        label:`शिकायत ${record.jobSheetNo || record.id || "-"} — ${record.customerName || "ग्राहक"} — ${record.productType || "मशीन"}`}));
+      let machines = masterRecords.filter(m =>
+        [m.uniqueId, m.mobile, m.customerPhone].some(v => String(v || "").trim().toUpperCase() === term));
+      if (!machines.length && !/^\d{10}$/.test(term)) {
+        const machineSnap = await getDoc(doc(db, "machine_master", term));
+        if (machineSnap.exists()) machines = [{...machineSnap.data(),uniqueId:machineSnap.id}];
+      }
+      const options = [...complaints, ...machines.map(record => ({kind:"machine",record,
+        key:"machine:" + String(record.uniqueId),
+        label:`मशीन ${record.uniqueId || "-"} — ${record.customerName || record.companyName || "ग्राहक"} — ${record.productType || ""}`}))];
+      const unique = options.filter((item,index) => options.findIndex(x => x.key === item.key) === index);
+      setStaffLookupMatches(unique);
+      if (unique.length === 0) setStaffMasterMessage("रिकॉर्ड नहीं मिला। नई शिकायत पहले दर्ज करें, या नई जॉब शीट के लिए आगे बढ़ें।");
+      else if (unique.length === 1) selectStaffLookupMatch(unique[0]);
+      else setStaffMasterMessage(`${unique.length} रिकॉर्ड मिले। सही शिकायत या मशीन चुनें।`);
+    } catch(err) {
+      setStaffMasterMessage("खोज में समस्या: " + (err?.message || String(err)) + "। चाहें तो मैन्युअल जानकारी भरें।");
+    } finally { setStaffLookupBusy(false); }
+  };
+
   const handleOpenBlankNewJob = () => {
     resetJobForm();
     setStaffAmcChoice(""); setStaffUniqueId(""); setStaffMasterMessage("");
+    setStaffLookupInput(""); setStaffLookupMatches([]);
     setStaffSubTab("newJobForm");
   };
 
   const handleFillComplaintToNewJob = (comp) => {
     resetJobForm();
     setSelectedComplaint(comp);
+    setStaffUniqueId(String(comp.uniqueId || "").trim().toUpperCase());
+    setStaffLookupInput(String(comp.uniqueId || comp.jobSheetNo || ""));
+    setStaffLookupMatches([]);
+    setStaffAmcChoice("");
     setJobCustName(comp.customerName || "Customer");
     setJobCustPhone(comp.customerPhone || "");
     setJobCustAddress(comp.customerAddress || "");
@@ -3880,19 +3952,17 @@ export default function App() {
       : [];
 
     // Keep identity photos only for units that still lack one or both numbers.
-    const machineFields = {
-      unitModel: [unitModel, unitSerial], compModel: [compressorModel, compressorSerial],
-      indoorModel: [indoorModel, indoorSerial], outdoorModel: [outdoorModel, outdoorSerial],
-      compressorModel: [compressorModel, compressorSerial],
-      indoorMotorModel: [indoorMotorModel, indoorMotorSerial],
-      outdoorMotorModel: [outdoorMotorModel, outdoorMotorSerial],
-    };
+    const machineFields = usesIndoorOutdoorIdentity
+      ? { indoorModel: [indoorModel, indoorSerial], outdoorModel: [outdoorModel, outdoorSerial] }
+      : usesUnitIdentity
+        ? { unitModel: [unitModel, unitSerial] }
+        : {};
     const retainedMachinePhotos = Object.fromEntries(Object.entries(completedMachinePhotos)
       .filter(([key]) => !machineFields[key] || machineFields[key].some(value => !String(value || "").trim())));
 
     // Required machine identity: when a primary unit has incomplete numbers,
     // keep a full-unit photograph. Other components are optional unless identified.
-    const primaryMachineKeys = isFridgeOrWCSelected ? ["unitModel"] : [];
+    const primaryMachineKeys = usesUnitIdentity ? ["unitModel"] : [];
     // A blank optional component is not proof that a machine label is missing.
     // Require photo for the actual whole unit or a component with at least one supplied number.
     const missingPhotoKeys = Object.entries(machineFields).filter(([key, pair]) => {
@@ -3936,7 +4006,7 @@ export default function App() {
 
     const updatedRecord = {
       jobSheetNo,
-      amc: staffAmcChoice,
+      amc: selectedComplaint?.amc || "NO",
       uniqueId: staffUniqueId.trim(),
       billNo: billNo || "-",
       amcDate: amcDate || "-",
@@ -3966,8 +4036,8 @@ export default function App() {
       machinePhotoUrls: retainedMachinePhotos,
       signatureURL: savedSignatureURL,
 
-      unitModel: isFridgeOrWCSelected ? unitModel || "-" : "-",
-      unitSerial: isFridgeOrWCSelected ? unitSerial || "-" : "-",
+      unitModel: usesUnitIdentity ? unitModel || "-" : "-",
+      unitSerial: usesUnitIdentity ? unitSerial || "-" : "-",
       unitCapacity: isFridgeOrWCSelected ? unitCapacity || "-" : "-",
       condenserInOut: isFridgeOrWCSelected ? condenserInOut || "-" : "-",
 
@@ -3978,20 +4048,16 @@ export default function App() {
         ? wcCondensingCoilSize || "-"
         : "-",
 
-      indoorModel: !isFridgeOrWCSelected ? indoorModel || "-" : "-",
-      indoorSerial: !isFridgeOrWCSelected ? indoorSerial || "-" : "-",
-      outdoorModel: !isFridgeOrWCSelected ? outdoorModel || "-" : "-",
-      outdoorSerial: !isFridgeOrWCSelected ? outdoorSerial || "-" : "-",
-      compressorModel: compressorModel || "-",
-      compressorSerial: compressorSerial || "-",
-      indoorMotorModel: !isFridgeOrWCSelected ? indoorMotorModel || "-" : "-",
-      indoorMotorSerial: !isFridgeOrWCSelected ? indoorMotorSerial || "-" : "-",
-      outdoorMotorModel: !isFridgeOrWCSelected
-        ? outdoorMotorModel || "-"
-        : "-",
-      outdoorMotorSerial: !isFridgeOrWCSelected
-        ? outdoorMotorSerial || "-"
-        : "-",
+      indoorModel: usesIndoorOutdoorIdentity ? indoorModel || "-" : "-",
+      indoorSerial: usesIndoorOutdoorIdentity ? indoorSerial || "-" : "-",
+      outdoorModel: usesIndoorOutdoorIdentity ? outdoorModel || "-" : "-",
+      outdoorSerial: usesIndoorOutdoorIdentity ? outdoorSerial || "-" : "-",
+      compressorModel: "-",
+      compressorSerial: "-",
+      indoorMotorModel: "-",
+      indoorMotorSerial: "-",
+      outdoorMotorModel: "-",
+      outdoorMotorSerial: "-",
       filterClean:
         categoryType === "HVAC & Refrigeration" && !isFridgeOrWCSelected
           ? filterClean
@@ -4059,8 +4125,8 @@ export default function App() {
             bodyMaterial: coolerBodyMaterial,
             coolerSubType: coolerSubType,
             capacity: coolerCapacity,
-            brandModel: coolerBrandModel,
-            serialNo: coolerSerialNo,
+            brandModel: unitModel,
+            serialNo: unitSerial,
             totalQty: coolerTotalQty,
           }
         : null,
@@ -4382,7 +4448,9 @@ export default function App() {
       { value: "Inverter AC", label: "Inverter AC" },
       { value: "Cassette AC", label: "Cassette AC (कैसेट एसी)" },
       { value: "Ductable AC", label: "Ductable AC (डक्टेबल एसी)" },
-      { value: "VRV / VRF System", label: "VRV / VRF System" },
+      { value: "VRF Unit", label: "VRF Unit" },
+      { value: "VRV Unit", label: "VRV Unit" },
+      { value: "VRV / VRF System", label: "VRV / VRF System (पुराना रिकॉर्ड)" },
       { value: "AHU Unit", label: "AHU Unit" },
       { value: "Chiller Unit", label: "Chiller Unit (चिलर)" },
       { value: "Refrigerator / Deep Freezer", label: "Refrigerator / Deep Freezer" },
@@ -4420,19 +4488,8 @@ export default function App() {
   const buildAllSlides = () => {
     const slides = [
       {
-        id: "amcChoice", title: "AMC है? (Yes / No)", type: "choice",
-        options: [{value:"YES",label:"हाँ — AMC है"},{value:"NO",label:"नहीं — AMC नहीं है"}],
-        value: staffAmcChoice, setter: setStaffAmcChoice, required: true,
+        id: "recordLookup", title: "पुरानी शिकायत / Unique ID से रिकॉर्ड खोजें", type: "recordLookup",
       },
-      ...(staffAmcChoice === "YES" ? [{
-        id:"staffUniqueId", title:"Unique ID डालें (मास्टर रिकॉर्ड)", type:"text",
-        placeholder:"Unique ID", value:staffUniqueId,
-        setter:(v)=>{setStaffUniqueId(v.toUpperCase()); setStaffMasterMessage("");}, required:true,
-      }] : [{
-        id:"custPhone", title:"कस्टमर मोबाइल नंबर (पुराना रिकॉर्ड खोजें)", type:"tel",
-        maxLength:10, placeholder:"10 अंकों का मोबाइल नंबर", value:jobCustPhone,
-        setter:(v)=>{setJobCustPhone(v); setStaffMasterMessage("");}, required:true,
-      }]),
       {
         id: "custName",
         title: "ग्राहक / संस्था का नाम लिखें (Customer Name)",
@@ -4458,14 +4515,6 @@ export default function App() {
         placeholder: "यदि बिल बन चुका है तो नंबर लिखें, वरना आगे बढ़ें",
         value: billNo,
         setter: setBillNo,
-      },
-      {
-        id: "amcDate",
-        title: "AMC दिनांक दर्ज करें (DD/MM/YYYY - वैकल्पिक)",
-        type: "text",
-        placeholder: "जैसे: 20/11/2026 (वैकल्पिक)",
-        value: amcDate,
-        setter: setAmcDate,
       },
       {
         id: "category",
@@ -4535,11 +4584,6 @@ export default function App() {
           ],
           value: condenserInOut,
           onSelect: setCondenserInOut,
-        },
-        {
-          id: "compModel", title: "कंप्रेसर — मॉडल और सीरियल नंबर", type: "machinePair",
-          modelValue: compressorModel, serialValue: compressorSerial,
-          setModel: setCompressorModel, setSerial: setCompressorSerial,
         },
         {
           id: "compAmp",
@@ -4613,6 +4657,11 @@ export default function App() {
     } else if (isAirCoolerSelected) {
       slides.push(
         {
+          id: "unitModel", title: "यूनिट का मॉडल नंबर और यूनिट का सीरियल नंबर", type: "machinePair",
+          modelValue: unitModel, serialValue: unitSerial,
+          setModel: setUnitModel, setSerial: setUnitSerial,
+        },
+        {
           id: "coolerBodyMat",
           title: "कूलर की बॉडी किस चीज़ की है? (Body Type)",
           type: "choice",
@@ -4643,22 +4692,6 @@ export default function App() {
           placeholder: "जैसे: 70 Ltr / 100 Ltr",
           value: coolerCapacity,
           setter: setCoolerCapacity,
-        },
-        {
-          id: "coolerBrand",
-          title: "कूलर का ब्रांड / मॉडल लिखें",
-          type: "text",
-          placeholder: "जैसे: Symphony / Kenstar / Local",
-          value: coolerBrandModel,
-          setter: setCoolerBrandModel,
-        },
-        {
-          id: "coolerSerial",
-          title: "कूलर का सीरियल / टैग नं. लिखें",
-          type: "text",
-          placeholder: "Serial / Tag No.",
-          value: coolerSerialNo,
-          setter: setCoolerSerialNo,
         },
         {
           id: "coolerQty",
@@ -4769,31 +4802,24 @@ export default function App() {
       );
     } else {
       slides.push(
-        {
-          id: "indoorModel", title: "इंडोर — मॉडल और सीरियल नंबर", type: "machinePair",
-          modelValue: indoorModel, serialValue: indoorSerial,
-          setModel: setIndoorModel, setSerial: setIndoorSerial,
-        },
-        {
-          id: "outdoorModel", title: "आउटडोर — मॉडल और सीरियल नंबर", type: "machinePair",
-          modelValue: outdoorModel, serialValue: outdoorSerial,
-          setModel: setOutdoorModel, setSerial: setOutdoorSerial,
-        },
-        {
-          id: "compressorModel", title: "कंप्रेसर — मॉडल और सीरियल नंबर", type: "machinePair",
-          modelValue: compressorModel, serialValue: compressorSerial,
-          setModel: setCompressorModel, setSerial: setCompressorSerial,
-        },
-        {
-          id: "indoorMotorModel", title: "इंडोर फैन मोटर — मॉडल और सीरियल नंबर", type: "machinePair",
-          modelValue: indoorMotorModel, serialValue: indoorMotorSerial,
-          setModel: setIndoorMotorModel, setSerial: setIndoorMotorSerial,
-        },
-        {
-          id: "outdoorMotorModel", title: "आउटडोर फैन मोटर — मॉडल और सीरियल नंबर", type: "machinePair",
-          modelValue: outdoorMotorModel, serialValue: outdoorMotorSerial,
-          setModel: setOutdoorMotorModel, setSerial: setOutdoorMotorSerial,
-        },
+        ...(usesIndoorOutdoorIdentity ? [
+          {
+            id: "indoorModel", title: "इंडोर का मॉडल नंबर और इंडोर का सीरियल नंबर", type: "machinePair",
+            modelValue: indoorModel, serialValue: indoorSerial,
+            setModel: setIndoorModel, setSerial: setIndoorSerial,
+          },
+          {
+            id: "outdoorModel", title: "आउटडोर का मॉडल नंबर और आउटडोर का सीरियल नंबर", type: "machinePair",
+            modelValue: outdoorModel, serialValue: outdoorSerial,
+            setModel: setOutdoorModel, setSerial: setOutdoorSerial,
+          },
+        ] : usesUnitIdentity ? [
+          {
+            id: "unitModel", title: "यूनिट का मॉडल नंबर और यूनिट का सीरियल नंबर", type: "machinePair",
+            modelValue: unitModel, serialValue: unitSerial,
+            setModel: setUnitModel, setSerial: setUnitSerial,
+          },
+        ] : []),
         {
           id: "filterClean",
           title: "Filter Clean की स्थिति चुनें",
@@ -5081,7 +5107,7 @@ export default function App() {
     const workBillingIdx = allJobSlides.findIndex(
       (s) => s.id === "workBilling"
     );
-    if (allJobSlides[idx]?.id === "amcDate") {
+    if (allJobSlides[idx]?.id === "category") {
       setCheckpointStage(1);
     } else if (allJobSlides[idx]?.id === "outdoorMotorSerial") {
       setCheckpointStage(2);
@@ -5094,7 +5120,6 @@ export default function App() {
 
   const goNextSlide = () => {
     if (currentSlide?.required) {
-      if (currentSlide.id === "staffUniqueId" && !staffUniqueId.trim()) { alert("AMC Unique ID डालें"); return; }
       if (currentSlide.id === "custName" && !jobCustName.trim()) {
         alert("कृपया कस्टमर का नाम लिखें!");
         return;
@@ -5125,7 +5150,7 @@ export default function App() {
 
   const goBackFromSummary = () => {
     const previousIndex = checkpointStage === 1
-      ? allJobSlides.findIndex((slide) => slide.id === "amcDate")
+      ? allJobSlides.findIndex((slide) => slide.id === "category")
       : checkpointStage === 2
       ? allJobSlides.findIndex((slide) => slide.id === "outdoorMotorSerial")
       : allJobSlides.findIndex((slide) => slide.id === "workBilling");
@@ -5135,7 +5160,7 @@ export default function App() {
   const handleContinueFromSummary = () => {
     const stage = checkpointStage;
     setCheckpointStage(null);
-    if (stage === 1) setSlideIndex(Math.max(0, allJobSlides.findIndex(s => s.id === "category")));
+    if (stage === 1) setSlideIndex(Math.max(0, allJobSlides.findIndex(s => s.id === "product")));
     else if (stage === 2) setSlideIndex(Math.max(0, allJobSlides.findIndex(s => s.id === "faultDetails")));
     else if (stage === 3) {
       const finalIdx = allJobSlides.findIndex((s) => s.id === "statusSign");
@@ -6979,6 +7004,31 @@ export default function App() {
                               {currentSlide.title}
                             </h3>
 
+                            {currentSlide.type === "recordLookup" && (
+                              <div style={{display:"grid",gap:12}}>
+                                <div style={{color:"#334155",fontSize:15}}>पहले शिकायत दर्ज की है तो उसका नंबर, मशीन की Unique ID या ग्राहक का मोबाइल नंबर डालें। एक ही मोबाइल की कई मशीनें हों तो सही मशीन चुनें।</div>
+                                <input type="text" value={staffLookupInput}
+                                  onChange={e => {setStaffLookupInput(e.target.value);setStaffLookupMatches([]);setStaffMasterMessage("");}}
+                                  onKeyDown={e => {if(e.key === "Enter") {e.preventDefault();searchStaffJobRecords();}}}
+                                  placeholder="Unique ID / शिकायत नंबर / मोबाइल नंबर"
+                                  style={largeSlideInputStyle} />
+                                <button type="button" onClick={searchStaffJobRecords} disabled={staffLookupBusy}
+                                  style={{padding:16,background:"#0f766e",color:"white",border:0,borderRadius:10,fontWeight:700}}>
+                                  {staffLookupBusy ? "खोज चल रही है…" : "🔎 रिकॉर्ड खोजें और जॉब शीट भरें"}
+                                </button>
+                                {staffMasterMessage && <div role="status" style={{fontSize:14,color:"#1e40af"}}>{staffMasterMessage}</div>}
+                                {staffLookupMatches.map(item => (
+                                  <button key={item.key} type="button" onClick={()=>selectStaffLookupMatch(item)}
+                                    style={{padding:12,textAlign:"left",border:"1px solid #94a3b8",borderRadius:8,background:"#f1f5f9",color:"#0f172a"}}>
+                                    {item.label}
+                                  </button>
+                                ))}
+                                <button type="button" onClick={goNextSlide}
+                                  style={{padding:14,background:"#166534",color:"white",border:0,borderRadius:10,fontWeight:700}}>
+                                  नई जॉब शीट मैन्युअल भरें / आगे बढ़ें →
+                                </button>
+                              </div>
+                            )}
                             {(currentSlide.type === "text" ||
                               currentSlide.type === "tel") && (
                               <div
@@ -7029,14 +7079,6 @@ export default function App() {
                               </div>
                             )}
 
-                            {(currentSlide.id === "staffUniqueId" || currentSlide.id === "custPhone") && (
-                              <button type="button" onClick={() => handleStaffMasterLookup(
-                                currentSlide.id === "staffUniqueId" ? "uniqueId" : "mobile",
-                                currentSlide.id === "staffUniqueId" ? staffUniqueId : jobCustPhone
-                              )} style={{padding:"12px",background:"#0f766e",color:"white",border:0,borderRadius:8,marginTop:8}}>
-                                मास्टर डेटा खोजें और भरें
-                              </button>
-                            )}
                             {currentSlide.type === "machinePair" && (
                               <div style={{display:"grid",gap:"12px"}}>
                                 <label>मॉडल नंबर
