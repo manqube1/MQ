@@ -7105,7 +7105,8 @@ export default function App() {
                               <div style={{display:"grid",gap:12}}>
                                 <div style={{color:"#334155",fontSize:15}}>Unique ID, शिकायत नंबर या मोबाइल नंबर डालें और एक बार आगे बढ़ें दबाएँ। रिकॉर्ड मिलेगा तो जानकारी अपने-आप भरेगी। नया काम हो तो बॉक्स खाली छोड़कर आगे बढ़ें।</div>
                                 <input type="text" value={staffLookupInput}
-                                  onChange={e => {setStaffLookupInput(e.target.value);setStaffLookupMatches([]);setStaffMasterMessage("");}}
+                                  maxLength={11}
+                                  onChange={e => {setStaffLookupInput(e.target.value.slice(0, 11));setStaffLookupMatches([]);setStaffMasterMessage("");}}
                                   onKeyDown={e => {if(e.key === "Enter") {e.preventDefault();if (!staffLookupBusy) { if (staffLookupInput.trim()) searchStaffJobRecords(); else goNextSlide(); }}}}
                                   placeholder="Unique ID / शिकायत नंबर / मोबाइल नंबर"
                                   style={largeSlideInputStyle} />
