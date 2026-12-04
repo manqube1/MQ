@@ -5042,25 +5042,25 @@ export default function App() {
     advanceAfterIndex(safeSlideIndex);
   };
 
+  // पीछे का तीर हमेशा पिछला पॉइंट खोले, बीच की summary पर न रोके।
   const goPrevSlide = () => {
-    if (allJobSlides[safeSlideIndex - 1]?.id === "amcDate") {
-      setCheckpointStage(1);
-      return;
-    }
-    if (allJobSlides[safeSlideIndex - 1]?.id === "outdoorMotorSerial") {
-      setCheckpointStage(2);
-      return;
-    }
-    if (currentSlide?.id === "statusSign") {
-      setCheckpointStage(3);
-      return;
-    }
+    setCheckpointStage(null);
     setSlideIndex((prev) => Math.max(0, prev - 1));
   };
 
-  const handleEditFromSummary = () => {
+  // Summary के किसी भी पॉइंट पर टैप करने से वही पॉइंट खुलेगा।
+  const openJobSlideForCorrection = (index) => {
     setCheckpointStage(null);
-    setSlideIndex(0);
+    setSlideIndex(Math.max(0, Math.min(allJobSlides.length - 1, index)));
+  };
+
+  const goBackFromSummary = () => {
+    const previousIndex = checkpointStage === 1
+      ? allJobSlides.findIndex((slide) => slide.id === "amcDate")
+      : checkpointStage === 2
+      ? allJobSlides.findIndex((slide) => slide.id === "outdoorMotorSerial")
+      : allJobSlides.findIndex((slide) => slide.id === "workBilling");
+    openJobSlideForCorrection(previousIndex >= 0 ? previousIndex : 0);
   };
 
   const handleContinueFromSummary = () => {
@@ -6629,6 +6629,12 @@ export default function App() {
                         boxShadow: "0 6px 18px rgba(0,0,0,0.08)",
                       }}
                     >
+                      {/* Summary में भी ऊपर वही आगे/पीछे तीर; अलग Edit बटन की जरूरत नहीं। */}
+                      <div style={{ display: "grid", gridTemplateColumns: "56px minmax(0,1fr) 56px", alignItems: "center", gap: "8px", marginBottom: "12px" }}>
+                        <button type="button" onClick={goBackFromSummary} title="पिछले पॉइंट पर जाएँ" aria-label="पिछला पॉइंट" style={{ width: "56px", height: "48px", border: 0, borderRadius: "10px", background: "#475569", color: "#fff", fontSize: "24px", cursor: "pointer" }}>←</button>
+                        <div style={{ textAlign: "center", fontWeight: 700, color: "#1e3a8a", fontSize: "15px" }}>MQS जॉब शीट — जाँच / सुधार</div>
+                        <button type="button" onClick={handleContinueFromSummary} title="अगले पॉइंट पर जाएँ" aria-label="अगला पॉइंट" style={{ width: "56px", height: "48px", border: 0, borderRadius: "10px", background: "#166534", color: "#fff", fontSize: "24px", cursor: "pointer" }}>→</button>
+                      </div>
                       <div
                         style={{
                           background: "#dcfce7",
@@ -6659,7 +6665,7 @@ export default function App() {
                             marginTop: "4px",
                           }}
                         >
-                          भरी गई जानकारी की जाँच करें (Summary Preview)
+                          भरी गई जानकारी की जाँच करें — किसी पॉइंट पर टैप करके सुधारें
                         </div>
                       </div>
 
@@ -6687,7 +6693,13 @@ export default function App() {
                             .map((s, idx) => (
                               <div
                                 key={s.id}
+                                role="button"
+                                tabIndex={0}
+                                title="यह पॉइंट खोलकर सुधारें"
+                                onClick={() => openJobSlideForCorrection(idx)}
+                                onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openJobSlideForCorrection(idx); } }}
                                 style={{
+                                  cursor: "pointer",
                                   padding: "12px 14px",
                                   borderBottom:
                                     idx < endSliceIndex - 1
@@ -6734,25 +6746,6 @@ export default function App() {
                           flexWrap: "wrap",
                         }}
                       >
-                        <button
-                          type="button"
-                          onClick={handleEditFromSummary}
-                          style={{
-                            flex: 1,
-                            minWidth: "140px",
-                            padding: "16px",
-                            background: "#f1f5f9",
-                            color: "#0f172a",
-                            border: "2px solid #94a3b8",
-                            borderRadius: "10px",
-                            fontSize: "17px",
-                            fontWeight: "bold",
-                            cursor: "pointer",
-                          }}
-                        >
-                          ✏️ सुधार करें (Edit)
-                        </button>
-
                         <button
                           type="button"
                           onClick={handleContinueFromSummary}
