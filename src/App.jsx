@@ -2032,6 +2032,7 @@ const PrintableJobSheet = ({ job, onClose }) => {
 export default function App() {
   const [activeTab, setActiveTab] = useState("home");
   const [jobSheets, setJobSheets] = useState([]);
+  const [savingJob, setSavingJob] = useState(false);
   const [loginLogs, setLoginLogs] = useState([]);
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [registeredStaff, setRegisteredStaff] = useState([]);
@@ -3813,6 +3814,7 @@ export default function App() {
   };
 
   const handleJobSubmit = async () => {
+    if (savingJob) return;
     if (!jobCustName || !jobCustPhone) {
       alert("कृपया कस्टमर का नाम और मोबाइल नंबर भरें!");
       setCheckpointStage(null);
@@ -3825,8 +3827,7 @@ export default function App() {
       alert(
         "⚠️ यह नंबर अधिकृत स्टाफ सूची में दर्ज नहीं है, इसलिए आपका कार्य सेव नहीं किया गया है।"
       );
-      resetJobForm();
-      setStaffSubTab("menu");
+      // फॉर्म सुरक्षित रहे; स्टाफ को एडमिन से अधिकृत कराना होगा।
       return;
     }
 
@@ -3888,8 +3889,9 @@ export default function App() {
 
     // Required machine identity: when a primary unit has incomplete numbers,
     // keep a full-unit photograph. Other components are optional unless identified.
-    const primaryMachineKeys = isFridgeOrWCSelected ? ["unitModel"] :
-      categoryType === "HVAC & Refrigeration" ? ["indoorModel", "outdoorModel"] : [];
+    const primaryMachineKeys = isFridgeOrWCSelected ? ["unitModel"] : [];
+    // A blank optional component is not proof that a machine label is missing.
+    // Require photo for the actual whole unit or a component with at least one supplied number.
     const missingPhotoKeys = Object.entries(machineFields).filter(([key, pair]) => {
       const values = pair.map(v => String(v || "").trim()).filter(v => v && v !== "-");
       const incomplete = values.length < 2;
@@ -3897,7 +3899,8 @@ export default function App() {
       return incomplete && relevant && !retainedMachinePhotos[key];
     }).map(([key]) => key);
     if (missingPhotoKeys.length) {
-      alert("मॉडल या सीरियल नंबर अधूरा है। पूरी मशीन की पहचान वाली फोटो लें: " + missingPhotoKeys.join(", "));
+      alert("इन मशीनों में मॉडल/सीरियल नंबर अधूरा है। उनकी पूरी फोटो लें, फिर सेव करें: " + missingPhotoKeys.join(", "));
+      setCheckpointStage(null);
       return;
     }
 
@@ -4083,12 +4086,16 @@ export default function App() {
 
     // Generate/reuse machine ID and save the Job Sheet in one Firestore transaction.
     // Offline saves remain queued; the ID is assigned when the record is synced online.
+    setSavingJob(true);
     if (navigator.onLine) {
       try {
+        // This transaction commits the primary jobs document before the UI reports success.
         const identified = await attachMachineIdentity(updatedRecord);
         Object.assign(updatedRecord, identified);
       } catch (err) {
-        alert("Job Sheet सेव नहीं हुई। Unique ID बनाने में समस्या: " + err.message);
+        console.error("Final job save failed", err);
+        alert("जॉब शीट सर्वर पर सेव नहीं हुई। भरा हुआ डेटा सुरक्षित है। कारण: " + (err?.message || String(err)));
+        setSavingJob(false);
         return;
       }
     } else {
@@ -4153,11 +4160,15 @@ export default function App() {
         jobSheetNo,
         record: updatedRecord,
       });
+      setSavingJob(false);
+      alert("इंटरनेट नहीं है। जॉब मोबाइल की लंबित सूची में रखी गई है, सर्वर पर सेव की पुष्टि अभी नहीं हुई। ऐप फिर खोलकर सिंक जाँचें।");
       return;
     }
 
-    setDoc(doc(db, "jobs", jobSheetNo), updatedRecord)
-      .then(() => {
+    setSavingJob(false);
+    alert("✅ जॉब शीट Firebase पर सेव हो गई। Job No: " + jobSheetNo + " | Unique ID: " + updatedRecord.uniqueId);
+    // Archive/photos are secondary; they must never disguise failure of the main job save.
+    {
         addDoc(collection(db, "jobSheets"), {
           ...updatedRecord,
           createdAt: serverTimestamp(),
@@ -4203,14 +4214,7 @@ export default function App() {
             }
           }
         });
-      })
-      .catch(() => {
-        enqueueOfflinePayload({
-          type: "JOB_SAVE",
-          jobSheetNo,
-          record: updatedRecord,
-        });
-      });
+      }
   };
 
   const handleAddStockItem = (e) => {
@@ -7753,6 +7757,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={handleJobSubmit}
+                                  disabled={savingJob}
                                   style={{
                                     marginTop: "12px",
                                     padding: "16px",
@@ -7765,7 +7770,7 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  ✅ जॉब शीट फाइनल सेव करें
+                                  {savingJob ? "⏳ Firebase पर सेव हो रही है…" : "✅ जॉब शीट फाइनल सेव करें"}
                                 </button>
                               </div>
                             )}
