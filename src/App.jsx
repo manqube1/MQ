@@ -6863,15 +6863,6 @@ export default function App() {
                           {checkpointStage === 3 &&
                             "✅ चरण 3 पूर्ण • पॉइंट 1 से स्पेयर पार्ट्स तक की पूरी समरी"}
                         </div>
-                        <div
-                          style={{
-                            fontSize: "19px",
-                            fontWeight: "bold",
-                            marginTop: "4px",
-                          }}
-                        >
-                          भरी गई जानकारी की जाँच करें — किसी पॉइंट पर टैप करके सुधारें
-                        </div>
                       </div>
 
                       <div
