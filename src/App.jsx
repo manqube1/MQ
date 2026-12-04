@@ -3882,7 +3882,9 @@ export default function App() {
       setStaffLookupMatches([]);
       setStaffMasterMessage("✅ मशीन रिकॉर्ड मिला — अब इस मशीन की नई जॉब शीट भरें।");
     }
-    setSlideIndex(0);
+    // Record selected: move straight to the next job-sheet point.
+    setCheckpointStage(null);
+    setSlideIndex(1);
   };
 
   const searchStaffJobRecords = async () => {
@@ -7110,15 +7112,15 @@ export default function App() {
 
                             {currentSlide.type === "recordLookup" && (
                               <div style={{display:"grid",gap:12}}>
-                                <div style={{color:"#334155",fontSize:15}}>पहले शिकायत दर्ज की है तो उसका नंबर, मशीन की Unique ID या ग्राहक का मोबाइल नंबर डालें। एक ही मोबाइल की कई मशीनें हों तो सही मशीन चुनें।</div>
+                                <div style={{color:"#334155",fontSize:15}}>Unique ID, शिकायत नंबर या मोबाइल नंबर डालें और एक बार आगे बढ़ें दबाएँ। रिकॉर्ड मिलेगा तो जानकारी अपने-आप भरेगी। नया काम हो तो बॉक्स खाली छोड़कर आगे बढ़ें।</div>
                                 <input type="text" value={staffLookupInput}
                                   onChange={e => {setStaffLookupInput(e.target.value);setStaffLookupMatches([]);setStaffMasterMessage("");}}
-                                  onKeyDown={e => {if(e.key === "Enter") {e.preventDefault();searchStaffJobRecords();}}}
+                                  onKeyDown={e => {if(e.key === "Enter") {e.preventDefault();if (!staffLookupBusy) { if (staffLookupInput.trim()) searchStaffJobRecords(); else goNextSlide(); }}}}
                                   placeholder="Unique ID / शिकायत नंबर / मोबाइल नंबर"
                                   style={largeSlideInputStyle} />
-                                <button type="button" onClick={searchStaffJobRecords} disabled={staffLookupBusy}
-                                  style={{padding:16,background:"#0f766e",color:"white",border:0,borderRadius:10,fontWeight:700}}>
-                                  {staffLookupBusy ? "खोज चल रही है…" : "🔎 रिकॉर्ड खोजें और जॉब शीट भरें"}
+                                <button type="button" onClick={() => { if (staffLookupInput.trim()) searchStaffJobRecords(); else goNextSlide(); }} disabled={staffLookupBusy}
+                                  style={{padding:16,background:"#166534",color:"white",border:0,borderRadius:10,fontWeight:700}}>
+                                  {staffLookupBusy ? "रिकॉर्ड खोज रहे हैं…" : "आगे बढ़ें →"}
                                 </button>
                                 {staffMasterMessage && <div role="status" style={{fontSize:14,color:"#1e40af"}}>{staffMasterMessage}</div>}
                                 {staffLookupMatches.map(item => (
@@ -7127,10 +7129,7 @@ export default function App() {
                                     {item.label}
                                   </button>
                                 ))}
-                                <button type="button" onClick={goNextSlide}
-                                  style={{padding:14,background:"#166534",color:"white",border:0,borderRadius:10,fontWeight:700}}>
-                                  नई जॉब शीट मैन्युअल भरें / आगे बढ़ें →
-                                </button>
+
                               </div>
                             )}
                             {(currentSlide.type === "text" ||
