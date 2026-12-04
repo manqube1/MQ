@@ -1013,6 +1013,10 @@ const PrintableJobSheet = ({ job, onClose }) => {
           </button>
         )}
         <div style={{ display: "flex", gap: "8px" }}>
+          <button type="button" onClick={() => window.print()}
+            style={{padding:"6px 12px",background:"#166534",color:"white",border:"none",borderRadius:"4px",fontWeight:"bold",cursor:"pointer"}}>
+            🖨️ Print
+          </button>
           <button
             type="button"
             onClick={downloadJobPdf}
@@ -2033,6 +2037,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("home");
   const [jobSheets, setJobSheets] = useState([]);
   const [savingJob, setSavingJob] = useState(false);
+  const [jobSaveProgress, setJobSaveProgress] = useState("");
+  const [backgroundSaveStatus, setBackgroundSaveStatus] = useState("");
   const [loginLogs, setLoginLogs] = useState([]);
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [registeredStaff, setRegisteredStaff] = useState([]);
@@ -3831,29 +3837,26 @@ export default function App() {
       return;
     }
 
-    // Wait only at final save, never while the staff fills the form.
-    const machineUploads = Object.values(machinePhotoUploadsRef.current);
-    if (machineUploads.length) {
-      const status = await Promise.allSettled(machineUploads);
-      if (status.some(x => x.status === "rejected")) {
-        alert("मशीन की पहचान वाली फोटो अपलोड नहीं हुई। फोटो दोबारा लें और सेव करें।");
-        return;
-      }
-    }
-    // A job must not report success while its selected evidence photo is missing.
-    const photoTasks = Object.values(partPhotoUploadsRef.current);
-    if (photoTasks.length) {
-      const results = await Promise.allSettled(photoTasks);
-      if (results.some(r => r.status === "rejected")) {
-        alert("किसी स्पेयर पार्ट की फोटो अपलोड नहीं हुई। उस पार्ट की फोटो दोबारा लें, फिर जॉब सेव करें।");
-        return;
-      }
-    }
-    if (usedParts.some(p => p.previewUrl && !partPhotoUrlsRef.current[p.rowId])) {
-      alert("स्पेयर पार्ट की फोटो अपलोड नहीं हुई। कृपया फोटो दोबारा लें।");
+    // Validate first. Photo uploads are NOT part of the critical save path.
+    // Capture tasks before resetJobForm clears current-job refs.
+    const pendingPartPhotos = { ...partPhotoUploadsRef.current };
+    const pendingMachinePhotos = { ...machinePhotoUploadsRef.current };
+    const completedPartPhotos = { ...partPhotoUrlsRef.current };
+    const completedMachinePhotos = { ...machinePhotoUrlsRef.current };
+    const photoBackgroundCount = Object.keys(pendingPartPhotos).length + Object.keys(pendingMachinePhotos).length;
+    if (!navigator.onLine) {
+      alert("इंटरनेट उपलब्ध नहीं है। Unique ID और Firebase सेव की पुष्टि के लिए इंटरनेट जोड़ें। भरा फॉर्म यहीं सुरक्षित है।");
       return;
     }
-
+    // Immediate checks: do not reserve an ID or report success for invalid input.
+    const identityPrefix = machineIdPrefix({
+      customerName: jobCustName, customerAddress: jobCustAddress,
+      productType, unitCapacity, coolerCapacity,
+    });
+    if (!String(staffUniqueId || "").trim() && !selectedComplaint?.jobSheetNo && !identityPrefix) {
+      alert("Unique ID नहीं बन सकती: ग्राहक के 3 अंग्रेजी अक्षर, एरिया का अंग्रेजी अक्षर और प्रोडक्ट चुनें। पहले यह जानकारी सुधारें।");
+      return;
+    }
     const now = new Date();
     const day = String(now.getDate()).padStart(2, "0");
     const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -3866,13 +3869,13 @@ export default function App() {
 
     const activeUsedParts = isUsedPartSelected
       ? usedParts.filter(
-          (p) => p.partName.trim() || (parseFloat(p.amount) || 0) > 0 || partPhotoUrlsRef.current[p.rowId]
+          (p) => p.partName.trim() || (parseFloat(p.amount) || 0) > 0 || completedPartPhotos[p.rowId]
         ).map(p => ({
           rowId: p.rowId,
           partName: p.partName,
           qty: p.qty,
           amount: p.amount,
-          photoUrl: partPhotoUrlsRef.current[p.rowId] || p.photoUrl || "",
+          photoUrl: completedPartPhotos[p.rowId] || p.photoUrl || "",
         }))
       : [];
 
@@ -3884,7 +3887,7 @@ export default function App() {
       indoorMotorModel: [indoorMotorModel, indoorMotorSerial],
       outdoorMotorModel: [outdoorMotorModel, outdoorMotorSerial],
     };
-    const retainedMachinePhotos = Object.fromEntries(Object.entries(machinePhotoUrlsRef.current)
+    const retainedMachinePhotos = Object.fromEntries(Object.entries(completedMachinePhotos)
       .filter(([key]) => !machineFields[key] || machineFields[key].some(value => !String(value || "").trim())));
 
     // Required machine identity: when a primary unit has incomplete numbers,
@@ -3896,7 +3899,7 @@ export default function App() {
       const values = pair.map(v => String(v || "").trim()).filter(v => v && v !== "-");
       const incomplete = values.length < 2;
       const relevant = primaryMachineKeys.includes(key) || values.length > 0;
-      return incomplete && relevant && !retainedMachinePhotos[key];
+      return incomplete && relevant && !retainedMachinePhotos[key] && !pendingMachinePhotos[key];
     }).map(([key]) => key);
     if (missingPhotoKeys.length) {
       alert("इन मशीनों में मॉडल/सीरियल नंबर अधूरा है। उनकी पूरी फोटो लें, फिर सेव करें: " + missingPhotoKeys.join(", "));
@@ -4084,9 +4087,11 @@ export default function App() {
       feedback: customerFeedback || "OK",
     };
 
+    setSavingJob(true);
+    setJobSaveProgress("Firebase पर जॉब सेव और Unique ID बना रहे हैं…");
+
     // Generate/reuse machine ID and save the Job Sheet in one Firestore transaction.
     // Offline saves remain queued; the ID is assigned when the record is synced online.
-    setSavingJob(true);
     if (navigator.onLine) {
       try {
         // This transaction commits the primary jobs document before the UI reports success.
@@ -4096,6 +4101,7 @@ export default function App() {
         console.error("Final job save failed", err);
         alert("जॉब शीट सर्वर पर सेव नहीं हुई। भरा हुआ डेटा सुरक्षित है। कारण: " + (err?.message || String(err)));
         setSavingJob(false);
+        setJobSaveProgress("");
         return;
       }
     } else {
@@ -4103,6 +4109,63 @@ export default function App() {
     }
 
     const fileToUpload = imageFile;
+    // Once Firestore transaction succeeds, never block PDF/Print waiting for photos.
+    // Attach each in-flight photo to the permanent job (and machine master) when ready.
+    // Tasks continue while this page stays open; browser termination may interrupt them.
+    const backgroundTasks = [];
+    const failedPhotos = [];
+    const pendingPartEntries = Object.entries(pendingPartPhotos);
+    const pendingMachineEntries = Object.entries(pendingMachinePhotos).filter(([key]) =>
+      !machineFields[key] || machineFields[key].some(v => !String(v || "").trim()));
+    if (pendingPartEntries.length) {
+      backgroundTasks.push(Promise.allSettled(pendingPartEntries.map(async ([rowId, uploadTask]) => {
+        const url = await uploadTask;
+        if (!url) throw new Error("स्पेयर पार्ट " + rowId + " की फोटो नहीं मिली");
+        return {rowId, url};
+      })).then(async results => {
+        const newUrls = {};
+        results.forEach((result, i) => {
+          if (result.status === "fulfilled") newUrls[result.value.rowId] = result.value.url;
+          else failedPhotos.push("स्पेयर पार्ट फोटो " + (i + 1));
+        });
+        if (Object.keys(newUrls).length) {
+          const revised = activeUsedParts.map(part => ({...part, photoUrl:newUrls[part.rowId] || part.photoUrl || ""}));
+          await updateDoc(doc(db,"jobs",jobSheetNo), {usedParts:revised});
+          setLastSubmittedJob(prev => prev?.jobSheetNo === jobSheetNo ? {...prev, usedParts:revised} : prev);
+        }
+      }));
+    }
+    if (pendingMachineEntries.length) {
+      backgroundTasks.push(Promise.allSettled(pendingMachineEntries.map(async ([key, uploadTask]) => {
+        const url = await uploadTask;
+        if (!url) throw new Error("मशीन " + key + " की फोटो नहीं मिली");
+        return {key,url};
+      })).then(async results => {
+        const newUrls = {...retainedMachinePhotos};
+        results.forEach((result, i) => {
+          if (result.status === "fulfilled") newUrls[result.value.key] = result.value.url;
+          else failedPhotos.push("मशीन फोटो " + (i + 1));
+        });
+        if (results.some(r => r.status === "fulfilled")) {
+          await updateDoc(doc(db,"jobs",jobSheetNo), {machinePhotoUrls:newUrls});
+          await updateDoc(doc(db,"machine_master",updatedRecord.uniqueId), {machinePhotoUrls:newUrls});
+          setLastSubmittedJob(prev => prev?.jobSheetNo === jobSheetNo ? {...prev,machinePhotoUrls:newUrls} : prev);
+        }
+      }));
+    }
+    if (backgroundTasks.length) {
+      setBackgroundSaveStatus("⏳ " + photoBackgroundCount + " फोटो बैकग्राउंड में सेव हो रही हैं। ऐप खुला रखें।");
+      Promise.allSettled(backgroundTasks).then(results => {
+        if (results.some(r => r.status === "rejected") || failedPhotos.length) {
+          const errors = [...failedPhotos, ...results.filter(r=>r.status === "rejected").map(r=>r.reason?.message || "Firebase फोटो अपडेट")];
+          setBackgroundSaveStatus("⚠️ जॉब सेव है, लेकिन कुछ फोटो सेव नहीं हुईं: " + errors.join(", ") + ". फोटो पुनः अपलोड करें।");
+        } else {
+          setBackgroundSaveStatus("✅ सभी बैकग्राउंड मशीन/पार्ट फोटो सेव हो गई हैं।");
+        }
+      });
+    } else {
+      setBackgroundSaveStatus("✅ जॉब और उपलब्ध फोटो सेव हैं।");
+    }
 
     const filteredList = jobSheets.filter((j) => j.jobSheetNo !== jobSheetNo);
     setJobSheets([updatedRecord, ...filteredList]);
@@ -4161,12 +4224,14 @@ export default function App() {
         record: updatedRecord,
       });
       setSavingJob(false);
+      setJobSaveProgress("");
       alert("इंटरनेट नहीं है। जॉब मोबाइल की लंबित सूची में रखी गई है, सर्वर पर सेव की पुष्टि अभी नहीं हुई। ऐप फिर खोलकर सिंक जाँचें।");
       return;
     }
 
     setSavingJob(false);
-    alert("✅ जॉब शीट Firebase पर सेव हो गई। Job No: " + jobSheetNo + " | Unique ID: " + updatedRecord.uniqueId);
+    setJobSaveProgress("");
+    setBackgroundSaveStatus(prev => "✅ Firebase पर जॉब सेव हुई | Unique ID: " + updatedRecord.uniqueId + " | Job No: " + jobSheetNo + " | " + (backgroundTasks.length ? prev : "उपलब्ध फोटो सेव हैं।"));
     // Archive/photos are secondary; they must never disguise failure of the main job save.
     {
         addDoc(collection(db, "jobSheets"), {
@@ -6146,6 +6211,11 @@ export default function App() {
                 </div>
               )}
 
+              {!isFillingJobSheet && lastSubmittedJob && backgroundSaveStatus && (
+                <div role="status" aria-live="polite" className="no-print" style={{padding:"10px",margin:"8px 0",borderRadius:"8px",background:"#ecfdf5",color:"#065f46",fontWeight:"bold"}}>
+                  {backgroundSaveStatus}
+                </div>
+              )}
               {!isFillingJobSheet && lastSubmittedJob && (
                 <PrintableJobSheet
                   job={lastSubmittedJob}
@@ -7754,6 +7824,11 @@ export default function App() {
                                   </div>
                                 )}
 
+                                {jobSaveProgress && (
+                                  <div role="status" aria-live="polite" style={{marginTop:"8px",padding:"10px",background:"#fef3c7",color:"#92400e",borderRadius:"8px",fontWeight:"bold"}}>
+                                    ⏳ {jobSaveProgress}
+                                  </div>
+                                )}
                                 <button
                                   type="button"
                                   onClick={handleJobSubmit}
@@ -7770,7 +7845,7 @@ export default function App() {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  {savingJob ? "⏳ Firebase पर सेव हो रही है…" : "✅ जॉब शीट फाइनल सेव करें"}
+                                  {savingJob ? "⏳ जॉब शीट सेव हो रही है…" : "✅ जॉब शीट फाइनल सेव करें"}
                                 </button>
                               </div>
                             )}
