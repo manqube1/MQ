@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import "./JobSheet.css";
 import { HandleAiPhotoChange } from "./HandleAiPhotoChange";
 
-const TELEGRAM_BOT_TOKEN = import.meta.env.VITE_TELEGRAM_BOT_TOKEN || "";
+const TELEGRAM_BOT_TOKEN = "";
 const TELEGRAM_CHAT_ID = import.meta.env.VITE_TELEGRAM_CHAT_ID || "5603316430";
 const MASTER_STORAGE_KEY = "mq_jobsheet_master_v2";
 
@@ -360,7 +360,7 @@ export default function JobSheet() {
 
     if (!TELEGRAM_BOT_TOKEN) {
       setStatusMessage(
-        "नोट: VITE_TELEGRAM_BOT_TOKEN सेट नहीं है (मास्टर लोकल में सेव हो गया)। प्रिंट के लिए 'Print Job Sheet' दबाएं।"
+        "नोट: सुरक्षित Telegram backend अभी सेट नहीं है (मास्टर लोकल में सेव हो गया)। प्रिंट के लिए 'Print Job Sheet' दबाएं।"
       );
       return;
     }

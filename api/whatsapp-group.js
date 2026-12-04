@@ -1,7 +1,8 @@
-const TELEGRAM_BOT_TOKEN = "8692296744:AAEsSO0K5x0yv_gnjljcAYvNCaIauNvCSac";
-const TELEGRAM_CHAT_ID = "5603316430";
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
+const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || "";
 
 async function sendTelegramAlert(messageText) {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
   try {
     await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: 'POST',
@@ -9,7 +10,7 @@ async function sendTelegramAlert(messageText) {
       body: JSON.stringify({
         chat_id: TELEGRAM_CHAT_ID,
         text: messageText,
-        parse_mode: 'HTML'
+        parse_mode: undefined
       })
     });
   } catch (err) {
@@ -26,6 +27,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  if (!process.env.MQ_WEBHOOK_SECRET || req.headers["authorization"] !== `Bearer ${process.env.MQ_WEBHOOK_SECRET}`) return res.status(401).json({error:"Unauthorized"});
   try {
     const body = req.body || {};
     const groupName = (body.query?.sender || body.sender || "WhatsApp Group").trim();

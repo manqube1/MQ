@@ -1,3 +1,4 @@
+import MQ_AI from "./MQ_AI";
 import React, { useState, useRef, useEffect } from "react";
 import { initializeApp } from "firebase/app";
 import {
@@ -124,7 +125,7 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
-const TELEGRAM_BOT_TOKEN = "8692296744:AAEsSO0K5x0yv_gnjljcAYvNCaIauNvCSac";
+const TELEGRAM_BOT_TOKEN = ""; // Never embed a bot secret in browser code.
 const TELEGRAM_CHAT_ID = "5603316430";
 
 // सभी उपलब्ध प्रोडक्ट्स की मास्टर लिस्ट (Admin द्वारा Staff को असाइन करने के लिए)
@@ -175,6 +176,7 @@ const HINDI_MONTHS = [
 ];
 
 const sendStaffTelegramAlert = async (messageText) => {
+  if (!TELEGRAM_BOT_TOKEN) return;
   try {
     await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
@@ -6179,38 +6181,19 @@ export default function App() {
               <h3 style={{ margin: 0, overflowWrap: "anywhere" }}>
                 {staffLoggedIn ? (currentStaffName?.trim() || "स्टाफ") : "फ़ील्ड स्टाफ लॉगिन"}
               </h3>
-              {staffLoggedIn && (
+              {staffLoggedIn && isAuthorizedStaff && (
                 <button
                   type="button"
                   onClick={() => setManqubeHelpOpen((wasOpen) => !wasOpen)}
                   aria-expanded={manqubeHelpOpen}
                   style={{ padding: "10px 12px", background: "#1d4ed8", color: "#fff", border: 0, borderRadius: "8px", fontWeight: 700, cursor: "pointer", fontSize: "13px" }}
                 >
-                  🤖 MANQUBE AI HELP
+                  🤖 MQ_AI
                 </button>
               )}
             </div>
           )}
-          {!isFillingJobSheet && staffLoggedIn && manqubeHelpOpen && (
-            <div className="no-print" style={{ padding: "12px", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "8px", marginBottom: "12px" }}>
-              <div style={{ fontWeight: 700, marginBottom: "8px" }}>MANQUBE AI HELP</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px" }}>
-                {[
-                  ["💬", "AI Chat"],
-                  ["🎤", "AI Voice"],
-                  ["📹", "AI Video"],
-                ].map(([symbol, label]) => (
-                  <button key={label} type="button" disabled title="MANQUBE AI सर्वर जुड़ने पर उपलब्ध होगा"
-                    style={{ padding: "12px 5px", border: "1px solid #cbd5e1", background: "#fff", borderRadius: "8px", opacity: 0.65, cursor: "not-allowed", fontWeight: 600, fontSize: "12px" }}>
-                    {symbol} {label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ fontSize: "12px", color: "#475569", marginTop: "8px" }}>
-                AI सर्वर कनेक्ट होने के बाद चैट, वॉइस और वीडियो चालू होंगे।
-              </div>
-            </div>
-          )}
+          {!isFillingJobSheet && staffLoggedIn && isAuthorizedStaff && manqubeHelpOpen && <MQ_AI />}
           {!staffLoggedIn ? (
             <div>
               {otpStep === 1 ? (

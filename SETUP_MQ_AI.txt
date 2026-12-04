@@ -1,0 +1,15 @@
+MQ_AI — Staff integration (test release)
+1. Keep original MQ project and server unchanged. Extract this ZIP to a NEW folder.
+2. Use Node 24.12+; npm ci; npm run build. Deploy to a TEST Vercel project first.
+3. On Windows laptop, open CMD in this project folder:
+   set MQ_STAFF_ORIGINS=https://YOUR-TEST-APP.vercel.app
+   py server\mq_staff.py pair Staff1
+   py server\mq_staff.py serve
+   Share generated pairing code privately with that staff member. Repeat pair for each staff; revoke NAME to remove access. Code is held in page memory only, not stored in browser.
+4. In separate CMD (Tailscale installed):
+   "C:\Program Files\Tailscale\tailscale.exe" serve --bg --https=8443 18766
+   Verify serve status. Add only approved staff devices to tailnet and grant them TCP 8443 to laptop, NEVER TCP 443 (personal admin). Keep existing owner grant. Do not enable Funnel. Staff must have Tailscale on. Set VITE_MQ_AI_STAFF_URL at build if hostname changes. Use exact HTTPS origin in MQ_STAFF_ORIGINS, comma separated if needed.
+5. Staff section > MQ_AI > pairing code > question > Send. Mic/Speak depend on browser support. No access to admin memory, Gmail, files, or job database. Local Ollama must be running with qwen2.5:0.5b. One request at a time.
+6. SECURITY: Existing app staff login is client-side OTP, not reliable authentication. Existing customer login is phone-number-only. Do not deploy publicly with real customer data until Firebase Auth and Firestore/Storage rules are reviewed and migrated. No rules were supplied. Staff AI has independent server-side pairing, not linked to Firebase roles.
+7. Revoke exposed Telegram token in BotFather. Configure new TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, MQ_WEBHOOK_SECRET in Vercel server environment. WhatsApp webhook sender must supply Authorization: Bearer <secret>. Existing webhook Firestore REST write still needs verified authorization/rules. Browser Telegram alerts are deliberately disabled until authenticated notification backend is built; job sheet local save/print remains. Do not use VITE_ for secrets.
+8. Not implemented: video, image scanner backend, Firebase-to-server backup, job history integration, production auth migration. Existing scanner remains unchanged. No live deployment or database changes made. Build not verified here: npm offline cache missing packages. Python syntax and webhook JS syntax checked.
