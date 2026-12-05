@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || "";
 
@@ -55,23 +57,22 @@ export default async function handler(req, res) {
     }
 
     const phoneMatch = messageText.match(/[6-9]\d{9}/);
-    const extractedPhone = phoneMatch ? phoneMatch[0] : "9415522032";
+    const extractedPhone = phoneMatch?.[0] || "";
 
     const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
     const day = String(now.getDate()).padStart(2, '0');
     const month = String(now.getMonth() + 1).padStart(2, '0');
     const hours = String(now.getHours()).padStart(2, '0');
     const minutes = String(now.getMinutes()).padStart(2, '0');
-    const seconds = String(now.getSeconds()).padStart(2, '0');
-
-    const jobSheetNo = 'WA' + day + month + hours + minutes + seconds;
+    const recordId = randomUUID();
     const formattedDate = `${day}/${month}/${now.getFullYear()} ${hours}:${minutes}`;
 
-    const firestoreUrl = `https://firestore.googleapis.com/v1/projects/mq-fsm-45ee9/databases/(default)/documents/jobs?documentId=${jobSheetNo}`;
+    const firestoreUrl = `https://firestore.googleapis.com/v1/projects/mq-fsm-45ee9/databases/(default)/documents/jobs?documentId=${recordId}`;
 
     const firestorePayload = {
       fields: {
-        jobSheetNo: { stringValue: jobSheetNo },
+        recordId: { stringValue: recordId },
+        uniqueId: { stringValue: "" },
         customerName: { stringValue: customerName },
         customerPhone: { stringValue: extractedPhone },
         customerAddress: { stringValue: customerAddress },
@@ -107,7 +108,7 @@ export default async function handler(req, res) {
     }
 
     const alertMsg = `🔔 <b>नई कंप्लेंट दर्ज हुई!</b>\n\n` +
-      `🆔 <b>Job ID:</b> ${jobSheetNo}\n` +
+      `🆔 प्रोडक्ट Unique ID स्टाफ जाँच के बाद जुड़ेगी।\n` +
       `🏢 <b>साइट/ग्रुप:</b> ${customerName}\n` +
       `❄️ <b>श्रेणी:</b> ${productType}\n` +
       `📝 <b>समस्या:</b> ${messageText}\n` +

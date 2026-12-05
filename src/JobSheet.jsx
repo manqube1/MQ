@@ -2,8 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import "./JobSheet.css";
 import { HandleAiPhotoChange } from "./HandleAiPhotoChange";
 
-const TELEGRAM_BOT_TOKEN = "";
-const TELEGRAM_CHAT_ID = import.meta.env.VITE_TELEGRAM_CHAT_ID || "5603316430";
+const SAVED_SHEET_KEY = "mq_jobsheet_last_saved_v1";
 const MASTER_STORAGE_KEY = "mq_jobsheet_master_v2";
 
 const initialRows = Array.from({ length: 5 }, () => ({
@@ -14,12 +13,10 @@ const initialRows = Array.from({ length: 5 }, () => ({
 
 const initialFormData = {
   staffName: "",
-  amc: "NO",
   uniqueId: "",
   mobile: "",
   customerName: "",
   address: "",
-  jobNo: "",
   billNo: "",
   dateIn: "",
   dateOut: "",
@@ -119,11 +116,23 @@ function applyMasterToForm(prev, record) {
   return next;
 }
 
+function loadSavedSheet() {
+  try {
+    return JSON.parse(localStorage.getItem(SAVED_SHEET_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
 export default function JobSheet() {
-  const [formData, setFormData] = useState(initialFormData);
-  const [rows, setRows] = useState(initialRows);
-  const [sendingAlert, setSendingAlert] = useState(false);
+  const [savedSheet] = useState(loadSavedSheet);
+  const [formData, setFormData] = useState(() => ({
+    ...initialFormData,
+    ...savedSheet.formData,
+  }));
+  const [rows, setRows] = useState(() => savedSheet.rows ?? initialRows);
   const [statusMessage, setStatusMessage] = useState("");
+  const editedCustomerIdentifier = useRef(null);
   const [masterStatusText, setMasterStatusText] = useState("");
   const [scanningTarget, setScanningTarget] = useState("");
 
@@ -141,7 +150,7 @@ export default function JobSheet() {
 
   // मोबाइल सिग्नेचर मोडल स्टेट
   const [sigModalOpen, setSigModalOpen] = useState(false);
-  const [signatureDataUrl, setSignatureDataUrl] = useState("");
+  const [signatureDataUrl, setSignatureDataUrl] = useState(() => savedSheet.signatureDataUrl ?? "");
   const [isDrawing, setIsDrawing] = useState(false);
   const sigCanvasRef = useRef(null);
 
@@ -169,54 +178,26 @@ export default function JobSheet() {
     return null;
   };
 
-  // AMC = YES होने पर Unique ID डालते ही मास्टर ऑटो-फ़िल
-  useEffect(() => {
-    if (formData.amc !== "YES") return;
-    const cleanUid = normalizeKey(formData.uniqueId);
-    if (!cleanUid) {
-      setMasterStatusText("AMC YES: कृपया Unique ID नंबर डालें।");
+  const autofillCustomer = ({ target: { name, value } }) => {
+    if (editedCustomerIdentifier.current !== name) return;
+    editedCustomerIdentifier.current = null;
+    if (!normalizeKey(value)) {
+      setMasterStatusText("");
       return;
     }
-    const master = findMasterRecord({ uniqueId: cleanUid });
+    const master = findMasterRecord({ [name]: value });
+    const label = name === "uniqueId" ? "Unique ID" : "मोबाइल";
     if (master) {
       setFormData((prev) => applyMasterToForm(prev, master));
-      setMasterStatusText(
-        `Unique ID (${formData.uniqueId}) से मास्टर डेटा ऑटो-फ़िल हो गया।`
-      );
+      setMasterStatusText(`${label} (${value}) से मास्टर डेटा ऑटो-फ़िल हो गया।`);
     } else {
-      setMasterStatusText(`नया Unique ID: ${formData.uniqueId}`);
+      setMasterStatusText(`नया ${label}: ${value}`);
     }
-  }, [formData.amc, formData.uniqueId]);
-
-  // AMC = NO होने पर Mobile नंबर डालते ही पुराना रिकॉर्ड ऑटो-फ़िल
-  useEffect(() => {
-    if (formData.amc !== "NO") return;
-    const cleanMob = normalizeKey(formData.mobile);
-    if (!cleanMob) {
-      setMasterStatusText("AMC NO: कृपया कस्टमर का मोबाइल नंबर डालें।");
-      return;
-    }
-    const master = findMasterRecord({ mobile: cleanMob });
-    if (master) {
-      setFormData((prev) => applyMasterToForm(prev, master));
-      setMasterStatusText(
-        `मोबाइल (${formData.mobile}) से पुराना मास्टर डेटा ऑटो-फ़िल हो गया।`
-      );
-    } else {
-      setMasterStatusText(`नया कस्टमर मोबाइल: ${formData.mobile}`);
-    }
-  }, [formData.amc, formData.mobile]);
-
-  const handleAmcChoice = (choice) => {
-    setFormData((prev) => ({
-      ...prev,
-      amc: choice,
-      ...(choice === "YES" ? { mobile: "" } : { uniqueId: "" }),
-    }));
   };
 
   const handleFieldChange = (e) => {
     const { name, value } = e.target;
+    if (name === "uniqueId" || name === "mobile") editedCustomerIdentifier.current = name;
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
@@ -350,78 +331,27 @@ export default function JobSheet() {
   };
 
   const handlePrint = () => {
-    persistMasterIfPossible();
+    try {
+      persistMasterIfPossible();
+    } catch {
+      setStatusMessage("मास्टर डेटा इस ब्राउज़र में सेव नहीं हुआ।");
+    }
     window.print();
   };
 
-  const handleSaveAndAlert = async () => {
-    setStatusMessage("");
-    persistMasterIfPossible();
-
-    if (!TELEGRAM_BOT_TOKEN) {
-      setStatusMessage(
-        "नोट: सुरक्षित Telegram backend अभी सेट नहीं है (मास्टर लोकल में सेव हो गया)। प्रिंट के लिए 'Print Job Sheet' दबाएं।"
-      );
+  const handleSave = () => {
+    try {
+      localStorage.setItem(SAVED_SHEET_KEY, JSON.stringify({ formData, rows, signatureDataUrl }));
+    } catch {
+      setStatusMessage("जॉब शीट इस ब्राउज़र में सेव नहीं हुई।");
       return;
     }
 
-    setSendingAlert(true);
-    const workSummary = rows
-      .map((r, i) => {
-        const parts = [];
-        if (r.fault.trim()) parts.push(`Fault: ${r.fault.trim()}`);
-        if (r.workAndPart.trim()) parts.push(`Work/Part: ${r.workAndPart.trim()}`);
-        if (r.rate !== "" && !Number.isNaN(parseFloat(r.rate))) {
-          parts.push(`₹${parseFloat(r.rate).toFixed(2)}`);
-        }
-        return parts.length ? `${i + 1}. ${parts.join(" | ")}` : null;
-      })
-      .filter(Boolean)
-      .join("\n");
-
-    const messageText = [
-      "MANQUBE STAFF JOB UPDATE",
-      formData.staffName ? `Staff: ${formData.staffName}` : null,
-      formData.jobNo ? `Job No: ${formData.jobNo}` : null,
-      `AMC: ${formData.amc} | Servicing: ${formData.servicing}`,
-      formData.uniqueId ? `Unique ID: ${formData.uniqueId}` : null,
-      formData.mobile ? `Mobile: ${formData.mobile}` : null,
-      formData.customerName ? `Customer: ${formData.customerName}` : null,
-      formData.address ? `Address: ${formData.address}` : null,
-      formData.product ? `Product: ${formData.product}` : null,
-      formData.suctionPressure || formData.dischargePressure
-        ? `Pressure: Suction ${formData.suctionPressure || "-"} / Discharge ${
-            formData.dischargePressure || "-"
-          }`
-        : null,
-      workSummary ? `Details:\n${workSummary}` : null,
-      `Total Amount: ₹${totalAmount.toFixed(2)}`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
     try {
-      const response = await fetch(
-        `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            chat_id: TELEGRAM_CHAT_ID,
-            text: messageText,
-          }),
-        }
-      );
-
-      if (response.ok) {
-        setStatusMessage("Telegram अलर्ट सफलतापूर्वक भेज दिया गया।");
-      } else {
-        setStatusMessage("Telegram अलर्ट भेजने में समस्या आई।");
-      }
+      persistMasterIfPossible();
+      setStatusMessage("जॉब शीट इस ब्राउज़र में सेव हो गई।");
     } catch {
-      setStatusMessage("नेटवर्क एरर: Telegram अलर्ट नहीं भेजा जा सका।");
-    } finally {
-      setSendingAlert(false);
+      setStatusMessage("जॉब शीट इस ब्राउज़र में सेव हो गई। मास्टर डेटा अपडेट नहीं हुआ।");
     }
   };
 
@@ -478,10 +408,9 @@ export default function JobSheet() {
           <button
             type="button"
             className="js-alert-btn"
-            onClick={handleSaveAndAlert}
-            disabled={sendingAlert}
+            onClick={handleSave}
           >
-            {sendingAlert ? "Sending..." : "Send Telegram Alert"}
+            Save Job Sheet
           </button>
           <button type="button" className="js-print-btn" onClick={handlePrint}>
             Print Job Sheet
@@ -490,7 +419,7 @@ export default function JobSheet() {
       </div>
 
       {statusMessage && (
-        <div className="js-status-banner no-print">{statusMessage}</div>
+        <div className="js-status-banner no-print" role="status">{statusMessage}</div>
       )}
 
       {masterStatusText && (
@@ -502,68 +431,30 @@ export default function JobSheet() {
           <span>NEW JOB SHEET</span>
         </div>
 
-        {/* क्रम: 1. AMC YES/NO -> YES पर Unique ID, NO पर Mobile -> 2. Customer Name -> 3. Address */}
         <div ref={topSecRef} className="js-top-grid">
           <div className="js-customer-box">
             <div className="js-field-row">
-              <label>AMC :-</label>
-              <div style={{ display: "flex", gap: "8px" }}>
-                <button
-                  type="button"
-                  onClick={() => handleAmcChoice("YES")}
-                  style={{
-                    padding: "6px 14px",
-                    fontWeight: 700,
-                    backgroundColor:
-                      formData.amc === "YES" ? "#137333" : "#e5e7eb",
-                    color: formData.amc === "YES" ? "#ffffff" : "#111827",
-                    border: "1px solid #9ca3af",
-                    borderRadius: "4px",
-                  }}
-                >
-                  YES
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAmcChoice("NO")}
-                  style={{
-                    padding: "6px 14px",
-                    fontWeight: 700,
-                    backgroundColor:
-                      formData.amc === "NO" ? "#1e40af" : "#e5e7eb",
-                    color: formData.amc === "NO" ? "#ffffff" : "#111827",
-                    border: "1px solid #9ca3af",
-                    borderRadius: "4px",
-                  }}
-                >
-                  NO
-                </button>
-              </div>
+              <label htmlFor="job-sheet-unique-id">UNIQUE ID :-</label>
+              <input
+                id="job-sheet-unique-id"
+                type="text"
+                name="uniqueId"
+                value={formData.uniqueId}
+                onChange={handleFieldChange}
+                onBlur={autofillCustomer}
+              />
             </div>
-
-            {formData.amc === "YES" ? (
-              <div className="js-field-row">
-                <label>UNIQUE ID :-</label>
-                <input
-                  type="text"
-                  name="uniqueId"
-                  placeholder="यूनिक ID नंबर डालें (मास्टर ऑटो-फ़िल होगा)"
-                  value={formData.uniqueId}
-                  onChange={handleFieldChange}
-                />
-              </div>
-            ) : (
-              <div className="js-field-row">
-                <label>MOBILE :-</label>
-                <input
-                  type="tel"
-                  name="mobile"
-                  placeholder="कस्टमर मोबाइल नंबर डालें (पुराना रिकॉर्ड भरेगा)"
-                  value={formData.mobile}
-                  onChange={handleFieldChange}
-                />
-              </div>
-            )}
+            <div className="js-field-row">
+              <label htmlFor="job-sheet-mobile">MOBILE :-</label>
+              <input
+                id="job-sheet-mobile"
+                type="tel"
+                name="mobile"
+                value={formData.mobile}
+                onChange={handleFieldChange}
+                onBlur={autofillCustomer}
+              />
+            </div>
 
             <div className="js-field-row">
               <label>CUSTOMER NAME :-</label>
@@ -586,30 +477,9 @@ export default function JobSheet() {
               />
             </div>
 
-            {formData.amc === "YES" && (
-              <div className="js-field-row">
-                <label>MOBILE :-</label>
-                <input
-                  type="tel"
-                  name="mobile"
-                  placeholder="AMC रिपोर्टिंग मैनेजर या कस्टमर नंबर"
-                  value={formData.mobile}
-                  onChange={handleFieldChange}
-                />
-              </div>
-            )}
           </div>
 
           <div className="js-meta-box">
-            <div className="js-meta-row">
-              <span>JOB NO.</span>
-              <input
-                type="text"
-                name="jobNo"
-                value={formData.jobNo}
-                onChange={handleFieldChange}
-              />
-            </div>
             <div className="js-meta-row">
               <span>BILL NO.</span>
               <input
